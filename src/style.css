@@ -4743,21 +4743,121 @@ textarea:focus-visible {
 }
 
 .al-cockpit-item {
-  border-radius: 0 !important;
-  border: none !important;
-  border-top: 1px solid var(--border-subtle) !important;
-  background: transparent !important;
-  padding: 10px 2px !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--border-subtle) !important;
+  background: var(--bg-elevated) !important;
+  padding: 11px 12px !important;
 }
 
 .al-cockpit-item:hover {
-  background: var(--bg-elevated) !important;
-  border-top-color: var(--isom-course) !important;
+  background: var(--bg-panel) !important;
+  border-color: var(--isom-course) !important;
 }
 
 .al-cockpit-item.is-priority {
-  border-left: none !important;
-  border-top-color: var(--accent-amber) !important;
+  border-left: 3px solid var(--accent-amber) !important;
+}
+
+.al-inline-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.al-card-title-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.al-head-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--isom-course-soft);
+  color: var(--isom-course);
+  flex-shrink: 0;
+}
+
+.al-head-ico.is-warn {
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--accent-amber);
+}
+
+.al-cockpit-resume-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.al-cockpit-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.al-cockpit-item-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--isom-course-soft);
+  color: var(--isom-course);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.al-cockpit-item-icon.is-warn {
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--accent-amber);
+}
+
+.al-cockpit-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.al-cockpit-item-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.al-recent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.al-recent-pill-ico {
+  display: inline-flex;
+  color: var(--isom-course);
+}
+
+.al-home-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.al-search-ico {
+  position: absolute;
+  left: 11px;
+  color: var(--ink-muted);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.al-home-search-wrap .al-home-search {
+  padding-left: 33px;
 }
 
 .al-umbral-chip,
