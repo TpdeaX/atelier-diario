@@ -279,6 +279,15 @@ export class HomeView {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 
+    const modules = this.buildModules();
+    const iconForModule = (id: ModuleId, size = 15): string => {
+      const found = modules.find((m) => m.id === id);
+      if (found) return found.icon(size);
+      if (id === 'guides') return Icons.youtube(size);
+      if (id === 'calm') return Icons.wind(size);
+      return Icons.sparkles(size);
+    };
+
     const resumeHtml = cockpit.resume
       ? `
         <div class="al-cockpit-resume">
@@ -286,7 +295,10 @@ export class HomeView {
             <span class="al-mastery-badge">${difficultyLabel(cockpit.resume.difficulty)}</span>
             <span class="al-muted">${esc(cockpit.resume.timeLabel)}</span>
           </div>
-          <strong class="al-cockpit-resume-title">${esc(cockpit.resume.title)}</strong>
+          <div class="al-cockpit-resume-head">
+            <span class="al-cockpit-item-icon" aria-hidden="true">${iconForModule(cockpit.resume.moduleId, 17)}</span>
+            <strong class="al-cockpit-resume-title">${esc(cockpit.resume.title)}</strong>
+          </div>
           <p class="al-muted" style="margin:0;font-size:0.84rem">${esc(cockpit.resume.detail)}</p>
           <div class="al-tool-group" style="margin-top:8px">
             <button type="button" class="al-btn al-btn-primary" data-nav="${cockpit.resume.moduleId}">
@@ -313,8 +325,9 @@ export class HomeView {
           ${cockpit.recent
             .map(
               (r) => `
-              <button type="button" class="al-step-pill" data-nav="${r.moduleId}" title="${esc(r.detail)}">
-                ${esc(r.label.split('·')[0].trim())} · ${esc(r.timeLabel)}
+              <button type="button" class="al-step-pill al-recent-pill" data-nav="${r.moduleId}" title="${esc(r.detail)}">
+                <span class="al-recent-pill-ico" aria-hidden="true">${iconForModule(r.moduleId, 13)}</span>
+                <span>${esc(r.label.split('·')[0].trim())} · ${esc(r.timeLabel)}</span>
               </button>`
             )
             .join('')}
@@ -327,12 +340,17 @@ export class HomeView {
             .map(
               (item) => `
               <button type="button" class="al-cockpit-item ${item.priority === 'high' ? 'is-priority' : ''}" data-nav="${item.moduleId}">
-                <div class="al-cockpit-item-top">
-                  <strong>${esc(item.title)}</strong>
-                  <span class="al-mastery-badge ${item.priority === 'high' ? 'is-warn' : ''}">${esc(item.badge)}</span>
+                <div class="al-cockpit-item-row">
+                  <span class="al-cockpit-item-icon ${item.priority === 'high' ? 'is-warn' : ''}" aria-hidden="true">${iconForModule(item.moduleId, 16)}</span>
+                  <div class="al-cockpit-item-body">
+                    <div class="al-cockpit-item-top">
+                      <strong>${esc(item.title)}</strong>
+                      <span class="al-mastery-badge ${item.priority === 'high' ? 'is-warn' : ''}">${esc(item.badge)}</span>
+                    </div>
+                    <span class="al-cockpit-item-sub">${esc(item.subtitle)}</span>
+                    <span class="al-cockpit-item-cta">${Icons.arrowUpRight(12)}<span>${esc(item.cta)}${item.durationLabel ? ` · ${esc(item.durationLabel)}` : ''}</span></span>
+                  </div>
                 </div>
-                <span class="al-cockpit-item-sub">${esc(item.subtitle)}</span>
-                <span class="al-cockpit-item-cta">${esc(item.cta)}${item.durationLabel ? ` · ${esc(item.durationLabel)}` : ''}</span>
               </button>`
             )
             .join('')
@@ -342,17 +360,20 @@ export class HomeView {
       .map(
         (rec) => `
         <button type="button" class="al-cockpit-item" data-nav="${rec.moduleId}">
-          <div class="al-cockpit-item-top">
-            <strong>${esc(rec.title)}</strong>
-            <span class="al-mastery-badge">${esc(rec.badge)}</span>
+          <div class="al-cockpit-item-row">
+            <span class="al-cockpit-item-icon" aria-hidden="true">${iconForModule(rec.moduleId, 16)}</span>
+            <div class="al-cockpit-item-body">
+              <div class="al-cockpit-item-top">
+                <strong>${esc(rec.title)}</strong>
+                <span class="al-mastery-badge">${esc(rec.badge)}</span>
+              </div>
+              <span class="al-cockpit-item-sub">${esc(rec.subtitle)}</span>
+              <span class="al-cockpit-item-cta">${Icons.arrowUpRight(12)}<span>${esc(rec.cta)}${rec.durationLabel ? ` · ${esc(rec.durationLabel)}` : ''}</span></span>
+            </div>
           </div>
-          <span class="al-cockpit-item-sub">${esc(rec.subtitle)}</span>
-          <span class="al-cockpit-item-cta">${esc(rec.cta)}${rec.durationLabel ? ` · ${esc(rec.durationLabel)}` : ''}</span>
         </button>`
       )
       .join('');
-
-    const modules = this.buildModules();
     const q = this.searchQuery.trim().toLowerCase();
     const visibleModules = modules.filter((m) => {
       if (this.activeTrack !== 'all' && m.track !== this.activeTrack) return false;
@@ -421,8 +442,8 @@ export class HomeView {
             </div>
             <progress class="al-didactic-meter" value="${mastery.levelPct}" max="100" aria-label="Progreso hacia el siguiente nivel: ${mastery.levelPct}%"></progress>
             <div class="al-didactic-meta">
-              <span>Racha: ${profile.dailyStreak === 1 ? '1 día' : `${profile.dailyStreak} días`}</span>
-              <span>Guías: ${profile.progress.tutorialsDone.length}</span>
+              <span class="al-inline-ico">${Icons.star(13)}<span>Racha: ${profile.dailyStreak === 1 ? '1 día' : `${profile.dailyStreak} días`}</span></span>
+              <span class="al-inline-ico">${Icons.book(13)}<span>Guías: ${profile.progress.tutorialsDone.length}</span></span>
             </div>
           </div>
 
@@ -437,7 +458,7 @@ export class HomeView {
         <section class="al-cockpit-grid" aria-label="Continuar y recomendaciones de Atelier">
           <article class="al-panel al-cockpit-card is-active-leg">
             <div class="al-card-head">
-              <h2>Donde lo dejaste</h2>
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.play(14)}</span><span>Donde lo dejaste</span></h2>
               <span class="al-muted" style="font-size:0.76rem">Autoguardado</span>
             </div>
             ${resumeHtml}
@@ -446,7 +467,7 @@ export class HomeView {
 
           <article class="al-panel al-cockpit-card">
             <div class="al-card-head">
-              <h2>Pendientes (${cockpit.pending.length})</h2>
+              <h2 class="al-card-title-ico"><span class="al-head-ico is-warn" aria-hidden="true">${Icons.bell(14)}</span><span>Pendientes (${cockpit.pending.length})</span></h2>
               <span class="al-muted" style="font-size:0.76rem">Retoma sin perder nada</span>
             </div>
             <div class="al-cockpit-list">${pendingHtml}</div>
@@ -454,7 +475,7 @@ export class HomeView {
 
           <article class="al-panel al-cockpit-card">
             <div class="al-card-head">
-              <h2>Recomendado ahora</h2>
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.sparkles(14)}</span><span>Recomendado ahora</span></h2>
               <span class="al-muted" style="font-size:0.76rem">Según tu avance</span>
             </div>
             <div class="al-cockpit-list">${recommendedHtml}</div>
@@ -466,12 +487,13 @@ export class HomeView {
             ${TRACK_TABS.map(
               (t) => `
               <button type="button" class="al-seg-btn ${this.activeTrack === t.id ? 'is-active' : ''}" data-track-tab="${t.id}" role="tab" aria-selected="${this.activeTrack === t.id ? 'true' : 'false'}">
-                ${t.label}
+                <span class="al-inline-ico">${t.id === 'all' ? Icons.grid(14) : t.id === 'estudio' ? Icons.book(14) : t.id === 'expresion' ? Icons.palette(14) : Icons.heartPulse(14)}<span>${t.label}</span></span>
               </button>`
             ).join('')}
           </div>
 
           <div class="al-home-search-wrap">
+            <span class="al-search-ico" aria-hidden="true">${Icons.search(15)}</span>
             <input
               type="search"
               id="al-home-search"
@@ -493,8 +515,8 @@ export class HomeView {
         <section class="al-pulse-row">
           <div class="al-panel al-habits-card">
             <div class="al-card-head">
-              <h2>Ritmo de hoy (${doneCount}/${HABIT_LABELS.length})</h2>
-              <span class="al-streak-badge">${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span>
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.activity(14)}</span><span>Ritmo de hoy (${doneCount}/${HABIT_LABELS.length})</span></h2>
+              <span class="al-streak-badge al-inline-ico">${Icons.star(13)}<span>${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span></span>
             </div>
             <div class="al-habits-list">${habitChips}</div>
             <div class="al-mini-metrics">
