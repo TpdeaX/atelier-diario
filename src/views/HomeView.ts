@@ -74,8 +74,8 @@ export class HomeView {
         trackLabel: 'Mente y Estudio',
         subtitle:
           profile.bookmarks.length > 0
-            ? `${profile.bookmarks.length} marcadores · ${profile.readerFontSize}px`
-            : 'Wikisource, Open Library y lectura RSVP',
+            ? `${profile.bookmarks.length} marcadores · Lectura rápida y memoria`
+            : 'Lectura rápida, puntero guía, ejercicios oculares y memoria',
         icon: Icons.book,
         habitKey: 'read',
         badgeText: profile.todayHabits.read ? 'Hecho hoy' : 'Lectura',

@@ -243,7 +243,7 @@ export interface LearningProgress {
     studyChecklist: Record<string, boolean>;
   };
   reader: {
-    mode: 'lectura' | 'guiada' | 'rsvp' | 'comprension';
+    mode: 'lectura' | 'guiada' | 'rsvp' | 'comprension' | 'velocidad';
     readArticles: string[];
     scrollByTitle: Record<string, number>;
     quizScores: Record<string, number>;
