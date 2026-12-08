@@ -8,6 +8,7 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { BragCategory, DifficultyLevel } from '../types';
+import { bindCustomControls, renderCustomDate, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -182,6 +183,7 @@ export class CareerView {
     `;
 
     this.bindEvents(container);
+    bindCustomControls(container);
     bindDidacticBar(container, 'career', (next) => {
       const nextDur = next === 'basico' ? 120 : next === 'avanzado' ? 60 : 90;
       lifeStore.updateProgress('career', { interviewDurationSec: nextDur });
@@ -438,14 +440,26 @@ export class CareerView {
             <label><span>Proyecto / Contexto</span><input type="text" id="al-brag-context" placeholder="Ej. Migración API de reportes" required /></label>
             <label>
               <span>Etiqueta</span>
-              <select id="al-brag-cat">
-                <option value="tecnico">Técnico</option>
-                <option value="liderazgo">Liderazgo</option>
-                <option value="academico">Académico</option>
-                <option value="personal">Personal</option>
-              </select>
+              ${renderCustomSelect({
+                id: 'al-brag-cat',
+                value: 'tecnico',
+                ariaLabel: 'Etiqueta del logro',
+                options: [
+                  { value: 'tecnico', label: 'Técnico' },
+                  { value: 'liderazgo', label: 'Liderazgo' },
+                  { value: 'academico', label: 'Académico' },
+                  { value: 'personal', label: 'Personal' },
+                ],
+              })}
             </label>
-            <label><span>Fecha</span><input type="date" id="al-brag-date" value="${todayStamp()}" /></label>
+            <label>
+              <span>Fecha</span>
+              ${renderCustomDate({
+                id: 'al-brag-date',
+                value: todayStamp(),
+                ariaLabel: 'Fecha del logro (dd/mm/aaaa)',
+              })}
+            </label>
           </div>
           <div class="al-form-grid-2">
             <label><span>Qué hiciste exactamente</span><textarea id="al-brag-action" class="al-inline-note" placeholder="Ej. Optimicé consultas SQL con índices compuestos y caché local..." required></textarea></label>
@@ -692,7 +706,7 @@ export class CareerView {
     container.querySelector('#al-brag-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const context = container.querySelector<HTMLInputElement>('#al-brag-context')?.value.trim() ?? '';
-      const category = (container.querySelector<HTMLSelectElement>('#al-brag-cat')?.value ?? 'tecnico') as BragCategory;
+      const category = (container.querySelector<HTMLInputElement>('#al-brag-cat')?.value ?? 'tecnico') as BragCategory;
       const date = container.querySelector<HTMLInputElement>('#al-brag-date')?.value || todayStamp();
       const action = container.querySelector<HTMLTextAreaElement>('#al-brag-action')?.value.trim() ?? '';
       const impact = container.querySelector<HTMLTextAreaElement>('#al-brag-impact')?.value.trim() ?? '';

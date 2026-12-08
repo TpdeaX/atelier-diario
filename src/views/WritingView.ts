@@ -38,9 +38,9 @@ const WRITING_TUTORIALS: Record<'retos' | 'analizador' | 'plantillas', Omit<Sect
 };
 
 const WRITING_DIFF_HINTS: Record<DifficultyLevel, string> = {
-  basico: 'Oraciones objetivo <= 28 palabras y pistas visibles en cada reto.',
-  intermedio: 'Oraciones objetivo <= 24 palabras y correos/argumentos profesionales.',
-  avanzado: 'Máxima concisión (<= 20 palabras por oración), síntesis ejecutiva y cero relleno.',
+  basico: 'Oraciones objetivo ≤ 28 palabras y pistas visibles en cada reto.',
+  intermedio: 'Oraciones objetivo ≤ 24 palabras y correos/argumentos profesionales.',
+  avanzado: 'Máxima concisión (≤ 20 palabras por oración), síntesis ejecutiva y cero relleno.',
 };
 
 const WRITING_TEMPLATES = [
@@ -113,7 +113,7 @@ export class WritingView {
 
         ${renderDidacticBar({
           moduleId: 'writing',
-          progressLabel: `Dominio de redacción (${prog.completedIds.length}/${WRITING_CHALLENGES.length} retos >= 75%)`,
+          progressLabel: `Dominio de redacción (${prog.completedIds.length}/${WRITING_CHALLENGES.length} retos ≥ 75%)`,
           progressPct: masteryPct,
           progressDetail: 'Tus borradores, puntajes y textos libres se guardan automáticamente.',
           difficultyHints: WRITING_DIFF_HINTS,

@@ -5,8 +5,10 @@ import { initEcosystemRealtime } from './services/EcosystemSync';
 import { resolveEcoUrl } from './services/UmbralBridge';
 import { directoryStore } from './state/DirectoryStore';
 import { lifeStore } from './state/LifeStore';
-import { ModuleId, parseHashRoute } from './types';
+import { ModuleId, PracticeModuleId, parseHashRoute } from './types';
+import { bindCustomControls, closeUniversalPickers } from './ui/CustomControls';
 import { EcosystemModals } from './ui/EcosystemModals';
+import { AtelierTrack, MODULE_ORDER, MODULE_UX_META } from './ui/ModuleMeta';
 import { CalligraphyView } from './views/CalligraphyView';
 import { CalmView } from './views/CalmView';
 import { CareerView } from './views/CareerView';
@@ -26,25 +28,33 @@ import { TypingView } from './views/TypingView';
 import { VitalityView } from './views/VitalityView';
 import { WritingView } from './views/WritingView';
 
+const MODULE_ICONS: Record<PracticeModuleId, (s?: number) => string> = {
+  reader: Icons.book,
+  studio: Icons.tablet,
+  calligraphy: Icons.pen,
+  drawing: Icons.palette,
+  typing: Icons.keyboard,
+  language: Icons.spell,
+  mindset: Icons.bulb,
+  focuslab: Icons.mic,
+  singing: Icons.mic,
+  calm: Icons.wind,
+  critical: Icons.scale,
+  writing: Icons.feather,
+  finance: Icons.wallet,
+  vitality: Icons.activity,
+  compass: Icons.compass,
+  career: Icons.briefcase,
+  guides: Icons.youtube,
+};
+
 const NAV_ITEMS: { id: ModuleId; label: string; icon: (s?: number) => string }[] = [
   { id: 'home', label: 'Inicio Atelier', icon: Icons.home },
-  { id: 'reader', label: 'Lectura', icon: Icons.book },
-  { id: 'studio', label: 'Cuaderno/PDF', icon: Icons.tablet },
-  { id: 'calligraphy', label: 'Caligrafía', icon: Icons.pen },
-  { id: 'drawing', label: 'Dibujo', icon: Icons.palette },
-  { id: 'typing', label: 'Mecanografía', icon: Icons.keyboard },
-  { id: 'language', label: 'Léxico', icon: Icons.spell },
-  { id: 'mindset', label: 'Criterio', icon: Icons.bulb },
-  { id: 'focuslab', label: 'Oratoria/Foco', icon: Icons.mic },
-  { id: 'singing', label: 'Canto', icon: Icons.mic },
-  { id: 'calm', label: 'Calma', icon: Icons.wind },
-  { id: 'critical', label: 'Crítico', icon: Icons.scale },
-  { id: 'writing', label: 'Escritura', icon: Icons.feather },
-  { id: 'finance', label: 'Finanzas', icon: Icons.wallet },
-  { id: 'vitality', label: 'Postura Pro', icon: Icons.activity },
-  { id: 'compass', label: 'Brújula', icon: Icons.compass },
-  { id: 'career', label: 'Social/Carrera', icon: Icons.briefcase },
-  { id: 'guides', label: 'Rutas YouTube', icon: Icons.youtube },
+  ...MODULE_ORDER.map((id) => ({
+    id,
+    label: MODULE_UX_META[id].navLabel,
+    icon: MODULE_ICONS[id],
+  })),
 ];
 
 const root = document.getElementById('app')!;
@@ -83,6 +93,7 @@ function applyTheme(): void {
 }
 
 function navigate(next: ModuleId, options?: { sos?: boolean }): void {
+  closeUniversalPickers();
   if (currentModule !== 'home' && currentModule !== next) {
     lifeStore.recordModuleVisit(currentModule);
   }
@@ -133,6 +144,103 @@ function navigate(next: ModuleId, options?: { sos?: boolean }): void {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
+function openWorkshopDrawer(trigger: HTMLElement): void {
+  let dlg = document.getElementById('al-workshop-drawer-dialog') as HTMLDialogElement | null;
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'al-workshop-drawer-dialog';
+    dlg.className = 'al-picker-dialog';
+    document.body.appendChild(dlg);
+  }
+
+  const profile = lifeStore.get();
+  const isMobile = window.innerWidth < 640;
+  dlg.classList.toggle('is-mobile', isMobile);
+  dlg.classList.toggle('is-desktop', !isMobile);
+
+  const tracks: { id: AtelierTrack; title: string }[] = [
+    { id: 'estudio', title: 'Mente y Estudio (7)' },
+    { id: 'expresion', title: 'Expresión y Arte (5)' },
+    { id: 'bienestar', title: 'Bienestar y Vida (5)' },
+  ];
+
+  const closeDlg = () => {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (dlg?.open) dlg.close();
+    if (dlg) dlg.className = 'al-picker-dialog';
+  };
+
+  dlg.innerHTML = `
+    <div class="al-picker-sheet al-workshop-sheet" role="dialog" aria-label="Cambiar de taller">
+      <div class="al-picker-head">
+        <strong>Todos los talleres (17)</strong>
+        <button type="button" class="al-icon-btn al-picker-close" aria-label="Cerrar">×</button>
+      </div>
+      <div class="al-picker-list al-workshop-groups">
+        ${tracks
+          .map((tr) => {
+            const items = MODULE_ORDER.filter((id) => MODULE_UX_META[id].track === tr.id);
+            return `
+              <div class="al-workshop-group">
+                <div class="al-workshop-group-title">${tr.title}</div>
+                ${items
+                  .map((id) => {
+                    const meta = MODULE_UX_META[id];
+                    const done = profile.todayHabits[meta.habitKey];
+                    const active = currentModule === id;
+                    return `
+                      <button type="button" class="al-picker-opt ${active ? 'is-selected' : ''}" data-pick-mod="${id}">
+                        <span class="al-inline-ico">${MODULE_ICONS[id](15)}<span>${meta.title}</span></span>
+                        <span class="al-workshop-opt-badges">
+                          ${done ? '<span class="al-mastery-badge">Hecho</span>' : ''}
+                          ${active ? Icons.check(15) : ''}
+                        </span>
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  if (!isMobile) {
+    const sheet = dlg.querySelector<HTMLElement>('.al-picker-sheet');
+    if (sheet) {
+      const rect = trigger.getBoundingClientRect();
+      const width = Math.min(400, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
+      const maxH = Math.max(240, Math.min(520, window.innerHeight - rect.bottom - 18));
+      sheet.style.position = 'fixed';
+      sheet.style.top = `${rect.bottom + 6}px`;
+      sheet.style.left = `${left}px`;
+      sheet.style.width = `${width}px`;
+      sheet.style.maxHeight = `${maxH}px`;
+    }
+  }
+
+  dlg.onclick = (e) => {
+    if (e.target === dlg) closeDlg();
+  };
+  dlg.oncancel = () => trigger.setAttribute('aria-expanded', 'false');
+  dlg.querySelector('.al-picker-close')?.addEventListener('click', closeDlg);
+  dlg.querySelectorAll<HTMLButtonElement>('[data-pick-mod]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextId = btn.dataset.pickMod as ModuleId;
+      closeDlg();
+      navigate(nextId);
+    });
+  });
+
+  trigger.setAttribute('aria-expanded', 'true');
+  if (dlg.open) dlg.close();
+  document.body.appendChild(dlg);
+  dlg.showModal();
+}
+
 function renderEcoSwitch(): string {
   return `
     <nav class="eco-switch" aria-label="Aplicaciones del ecosistema">
@@ -163,9 +271,10 @@ function renderApp(): void {
   const syncMeta = cloudSync.getSyncMeta();
   const cloudLabel = syncMeta.configured
     ? syncMeta.lastError
-      ? 'Nube aviso'
-      : `Supabase · ${syncMeta.spaceCode}`
-    : 'Supabase';
+      ? 'Nube con aviso'
+      : `Nube · ${syncMeta.spaceCode}`
+    : 'Respaldo / Nube';
+  const currentMeta = currentModule !== 'home' ? MODULE_UX_META[currentModule] : null;
 
   root.innerHTML = `
     <div class="al-shell">
@@ -183,14 +292,14 @@ function renderApp(): void {
           </button>
 
           <div class="al-topbar-actions">
-            <button type="button" class="al-cloud-pill ${syncMeta.configured ? 'is-live' : ''} ${syncMeta.lastError ? 'is-err' : ''}" id="al-open-cloud" title="Configurar y sincronizar todo en Supabase">
+            <button type="button" class="al-cloud-pill ${syncMeta.configured ? 'is-live' : ''} ${syncMeta.lastError ? 'is-err' : ''}" id="al-open-cloud" title="Abrir respaldo en archivo y sincronización en la nube">
               ${Icons.cloud(14)}
               <span>${cloudLabel}</span>
             </button>
 
-            <button type="button" class="al-btn al-theme-btn" id="al-theme-toggle" title="${theme === 'day' ? 'Cambiar a modo noche' : 'Cambiar a modo día'}" aria-pressed="${theme === 'night'}">
-              ${theme === 'day' ? Icons.moon(15) : Icons.sun(15)}
-              <span>${theme === 'day' ? 'Día' : 'Noche'}</span>
+            <button type="button" class="al-btn al-theme-btn" id="al-theme-toggle" title="${theme === 'day' ? 'Estás en Modo Día. Clic para cambiar a Modo Noche' : 'Estás en Modo Noche. Clic para cambiar a Modo Día'}" aria-pressed="${theme === 'night'}">
+              ${theme === 'day' ? Icons.sun(15) : Icons.moon(15)}
+              <span>${theme === 'day' ? 'Modo Día' : 'Modo Noche'}</span>
             </button>
 
             <button type="button" class="al-profile-chip" id="al-open-profile" title="Editar perfil y preferencias">
@@ -214,19 +323,34 @@ function renderApp(): void {
             ? `
           <div class="al-subnav-bar">
             <button type="button" class="al-back-dir-btn" data-route="home">
-              ${Icons.home(15)}<span>Inicio Atelier</span>
+              ${Icons.home(15)}<span>Inicio</span>
             </button>
-            <nav class="al-nav" aria-label="Estudios principales">
-              ${NAV_ITEMS.filter((i) => i.id !== 'home')
-                .map(
-                  (item) => `
-                  <button type="button" class="al-nav-btn ${currentModule === item.id ? 'is-active' : ''}" data-route="${item.id}">
-                    ${item.icon(15)}
-                    <span>${item.label}</span>
-                  </button>`
-                )
-                .join('')}
-            </nav>
+            <button
+              type="button"
+              class="al-subnav-picker-btn"
+              id="al-subnav-picker-btn"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Ver todos los talleres agrupados por categoría"
+            >
+              <span>${currentMeta ? currentMeta.title : 'Talleres (17)'}</span>
+              ${Icons.chevronDown(14)}
+            </button>
+            <div class="al-nav-scroll-wrap">
+              <button type="button" class="al-nav-arrow" id="al-nav-prev" aria-label="Desplazar talleres a la izquierda" hidden>${Icons.chevronLeft(14)}</button>
+              <nav class="al-nav" id="al-subnav-list" aria-label="Talleres de Atelier Diario">
+                ${NAV_ITEMS.filter((i) => i.id !== 'home')
+                  .map(
+                    (item) => `
+                    <button type="button" class="al-nav-btn ${currentModule === item.id ? 'is-active' : ''}" data-route="${item.id}">
+                      ${item.icon(15)}
+                      <span>${item.label}</span>
+                    </button>`
+                  )
+                  .join('')}
+              </nav>
+              <button type="button" class="al-nav-arrow" id="al-nav-next" aria-label="Desplazar talleres a la derecha" hidden>${Icons.chevronRight(14)}</button>
+            </div>
           </div>`
             : ''
         }
@@ -250,6 +374,33 @@ function renderApp(): void {
   root.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.route as ModuleId));
   });
+
+  const pickerBtn = root.querySelector<HTMLButtonElement>('#al-subnav-picker-btn');
+  pickerBtn?.addEventListener('click', () => openWorkshopDrawer(pickerBtn));
+
+  const subnavList = root.querySelector<HTMLElement>('#al-subnav-list');
+  const prevBtn = root.querySelector<HTMLButtonElement>('#al-nav-prev');
+  const nextBtn = root.querySelector<HTMLButtonElement>('#al-nav-next');
+  if (subnavList && prevBtn && nextBtn) {
+    const updateNavArrows = () => {
+      const canLeft = subnavList.scrollLeft > 8;
+      const canRight = subnavList.scrollLeft + subnavList.clientWidth < subnavList.scrollWidth - 8;
+      prevBtn.hidden = !canLeft;
+      nextBtn.hidden = !canRight;
+    };
+    prevBtn.addEventListener('click', () => {
+      subnavList.scrollBy({ left: -240, behavior: 'smooth' });
+    });
+    nextBtn.addEventListener('click', () => {
+      subnavList.scrollBy({ left: 240, behavior: 'smooth' });
+    });
+    subnavList.addEventListener('scroll', updateNavArrows, { passive: true });
+    window.requestAnimationFrame(() => {
+      const activeBtn = subnavList.querySelector<HTMLElement>('.al-nav-btn.is-active');
+      activeBtn?.scrollIntoView({ inline: 'center', block: 'nearest' });
+      updateNavArrows();
+    });
+  }
 
   modals.bind(root);
 
@@ -319,6 +470,8 @@ function renderApp(): void {
       guidesView.render(mainEl, navigate);
       break;
   }
+
+  bindCustomControls(mainEl);
 }
 
 cloudSync.onStatusChange(() => {
@@ -329,8 +482,8 @@ cloudSync.onStatusChange(() => {
   pill.textContent = meta.configured
     ? meta.lastError
       ? 'Nube con aviso'
-      : `Supabase · ${meta.spaceCode}`
-    : 'Conectar Supabase';
+      : `Nube · ${meta.spaceCode}`
+    : 'Respaldo / Nube';
   btn.classList.toggle('is-live', meta.configured);
   btn.classList.toggle('is-err', Boolean(meta.lastError));
 });

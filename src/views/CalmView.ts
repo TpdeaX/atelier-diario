@@ -12,6 +12,7 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { CalmPatternId } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -173,6 +174,7 @@ export class CalmView {
           : this.renderReframe();
     bindDidacticBar(container, 'calm', () => this.render(container));
     this.bind(container);
+    bindCustomControls(container);
     bindTutorialBanners(container);
     if (this.tab === 'sos') this.syncAllSos();
   }
@@ -546,11 +548,12 @@ export class CalmView {
 
               <label style="display:flex; flex-direction:column; gap:5px;">
                 <span style="font-size:0.86rem; font-weight:600;">2. Técnica aplicada</span>
-                <select id="al-checkin-tech">
-                  ${CHECKIN_TECHNIQUES.map(
-                    (t) => `<option value="${esc(t)}" ${this.checkinTechnique === t ? 'selected' : ''}>${esc(t)}</option>`
-                  ).join('')}
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-checkin-tech',
+                  value: this.checkinTechnique,
+                  ariaLabel: 'Técnica aplicada',
+                  options: CHECKIN_TECHNIQUES.map((t) => ({ value: t, label: t })),
+                })}
               </label>
 
               <div>
@@ -763,7 +766,7 @@ export class CalmView {
     });
 
     container.querySelector('#al-checkin-tech')?.addEventListener('change', (e) => {
-      this.checkinTechnique = (e.target as HTMLSelectElement).value;
+      this.checkinTechnique = (e.target as HTMLInputElement).value;
     });
 
     container.querySelector('#al-checkin-note')?.addEventListener('input', (e) => {

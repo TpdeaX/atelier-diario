@@ -226,7 +226,7 @@ export class CalligraphyView {
 
         ${renderDidacticBar({
           moduleId: 'calligraphy',
-          progressLabel: `Dominio caligráfico (${completedCount}/${totalTemplates} muestras >= 70%)`,
+          progressLabel: `Dominio caligráfico (${completedCount}/${totalTemplates} muestras ≥ 70%)`,
           progressPct: masteryPct,
           progressDetail: currentBest > 0 ? `Mejor nota en esta muestra: ${currentBest}%` : 'Traza y pulsa Evaluar para guardar tu nota en esta lámina.',
           difficultyHints: CAL_DIFF_HINTS,

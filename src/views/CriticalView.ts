@@ -112,7 +112,7 @@ export class CriticalView {
         <div class="al-toolbar">
           <div class="al-seg-tabs" role="tablist">
             <button type="button" class="al-seg-btn ${tab === 'casos' ? 'is-active' : ''}" data-ctab="casos">Casos de sesgos y falacias</button>
-            <button type="button" class="al-seg-btn ${tab === 'repaso' ? 'is-active' : ''}" data-ctab="repaso">Repaso de fallos (${prog.missedIds.length})</button>
+            <button type="button" class="al-seg-btn ${tab === 'repaso' ? 'is-active' : ''}" data-ctab="repaso" ${prog.missedIds.length === 0 && tab !== 'repaso' ? 'disabled title="Sin fallos pendientes para repasar"' : ''}>Repaso de fallos (${prog.missedIds.length})</button>
             <button type="button" class="al-seg-btn ${tab === 'matriz' ? 'is-active' : ''}" data-ctab="matriz">Matriz de decisiones (${prog.decisions.length})</button>
           </div>
         </div>

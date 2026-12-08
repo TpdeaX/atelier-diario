@@ -28,6 +28,7 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, SingingTimbre } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -397,6 +398,7 @@ export class SingingView {
       this.render(container);
     });
     this.bindEvents(container);
+    bindCustomControls(container);
     bindTutorialBanners(container);
     this.attachKeyboardListeners();
     if (this.activeTab === 'karaoke') {
@@ -465,13 +467,20 @@ export class SingingView {
           <div class="al-karaoke-controls">
             <label class="al-karaoke-select">
               <span>Canción (${SINGING_SONGS.length})</span>
-              <select id="al-song-select">
-                ${SINGING_SONGS.map((s) => {
+              ${renderCustomSelect({
+                id: 'al-song-select',
+                value: song.id,
+                ariaLabel: 'Elegir canción para karaoke',
+                searchable: true,
+                options: SINGING_SONGS.map((s) => {
                   const dLbl = difficultyLabel(getSongDifficulty(s));
                   const b = profile.stats.singingSongBest[s.id];
-                  return `<option value="${s.id}" ${s.id === song.id ? 'selected' : ''}>${s.title} · ${dLbl} · ${s.bpm} BPM${b !== undefined ? ` · ${b}%` : ''}</option>`;
-                }).join('')}
-              </select>
+                  return {
+                    value: s.id,
+                    label: `${s.title} · ${dLbl} · ${s.bpm} BPM${b !== undefined ? ` · ${b}%` : ''}`,
+                  };
+                }),
+              })}
             </label>
 
             <div class="al-transpose-group" role="group" aria-label="Transporte de tono">
@@ -1026,7 +1035,7 @@ export class SingingView {
 
     // Karaoke controls
     container.querySelector('#al-song-select')?.addEventListener('change', (e) => {
-      this.selectedSongId = (e.target as HTMLSelectElement).value;
+      this.selectedSongId = (e.target as HTMLInputElement).value;
       lifeStore.updateProgress('singing', { selectedSongId: this.selectedSongId });
       this.stopKaraoke(false);
       this.render(container);

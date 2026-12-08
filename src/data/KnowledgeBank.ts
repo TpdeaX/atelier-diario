@@ -142,9 +142,9 @@ export const CLASSIC_WIKISOURCE_SUGGESTIONS = [
     note: 'Cuadros breves de costumbres con observación aguda e ironía fina.',
   },
   {
-    title: 'Platero y yo (Juan Ramón Jiménez)',
-    query: 'Platero y yo',
-    note: 'Prosa poética luminosa ideal para entrenar ritmo, pausa y sensibilidad léxica.',
+    title: 'Rinconete y Cortadillo (Cervantes)',
+    query: 'Rinconete y Cortadillo',
+    note: 'Novela picaresca breve de Cervantes con diálogo vivo y humor sevillano.',
   },
   {
     title: 'Cartas a Lucilio (Séneca)',
@@ -152,14 +152,14 @@ export const CLASSIC_WIKISOURCE_SUGGESTIONS = [
     note: 'Cartas cortas sobre dominio propio, tiempo, estudio y serenidad práctica.',
   },
   {
-    title: 'Rimas y Leyendas (Gustavo Adolfo Bécquer)',
-    query: 'Rimas Bécquer',
-    note: 'Relatos breves y versos claros para disfrutar musicalidad e imágenes vivas.',
+    title: 'El sombrero de tres picos (Alarcón)',
+    query: 'El sombrero de tres picos',
+    note: 'Relato ágil y picaresco de Pedro Antonio de Alarcón, ideal para lectura amena.',
   },
   {
-    title: 'Cuentos de amor de locura y de muerte (Quiroga)',
-    query: 'Cuentos de amor de locura y de muerte',
-    note: 'Tensión narrativa impecable y economía verbal en cuentos latinoamericanos.',
+    title: 'Pepita Jiménez (Juan Valera)',
+    query: 'Pepita Jiménez',
+    note: 'Novela epistolar de prosa elegante sobre conflicto interior y diálogo.',
   },
   {
     title: 'El arte de la prudencia (Baltasar Gracián)',
@@ -167,14 +167,14 @@ export const CLASSIC_WIKISOURCE_SUGGESTIONS = [
     note: 'Aforismos densos que entrenan criterio, síntesis y lectura atenta.',
   },
   {
-    title: 'Fábulas morales (Félix María de Samaniego)',
-    query: 'Fábulas Samaniego',
-    note: 'Lectura ágil de nivel básico para practicar entonación y comprensión.',
+    title: 'Los intereses creados (Jacinto Benavente)',
+    query: 'Los intereses creados',
+    note: 'Comedia teatral ingeniosa con diálogos ágiles sobre el ingenio humano.',
   },
   {
-    title: 'Tradiciones peruanas (Ricardo Palma)',
-    query: 'Tradiciones peruanas',
-    note: 'Crónica histórica con humor criollo, giros idiomáticos y vocabulario rico.',
+    title: 'El libro de buen amor (Arcipreste de Hita)',
+    query: 'Libro de buen amor',
+    note: 'Clásico medieval en verso sobre humor, ironía y tradición literaria.',
   },
   {
     title: 'Discurso del método (René Descartes)',

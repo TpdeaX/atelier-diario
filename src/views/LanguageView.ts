@@ -242,10 +242,10 @@ export class LanguageView {
     const prefs = profile.modulePrefs.language;
     const lProg = profile.progress.language;
     const diff = lifeStore.getDifficulty('language');
-    const acc =
+    const accLabel =
       profile.stats.orthographyTotal > 0
-        ? Math.round((profile.stats.orthographyCorrect / profile.stats.orthographyTotal) * 100)
-        : 100;
+        ? `${Math.round((profile.stats.orthographyCorrect / profile.stats.orthographyTotal) * 100)}%`
+        : '—';
 
     const orthoRatio = ORTHOGRAPHY_BANK.length > 0 ? lProg.masteredOrthoIds.length / ORTHOGRAPHY_BANK.length : 0;
     const vocabRatio = VOCABULARY_DECK.length > 0 ? lProg.vocabMastered.length / VOCABULARY_DECK.length : 0;
@@ -273,7 +273,7 @@ export class LanguageView {
               <p>Domina tildes y dudas frecuentes por tema, repasa tus fallos, rinde mini-exámenes y entrena léxico preciso.</p>
             </div>
           </div>
-          <div class="al-mono-pill">Aciertos: ${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal} (${acc}%)</div>
+          <div class="al-mono-pill">Aciertos: ${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal} (${accLabel})</div>
         </div>
 
         ${renderDidacticBar({
@@ -320,7 +320,7 @@ export class LanguageView {
       <div class="al-toolbar">
         <div class="al-seg-tabs" role="tablist" aria-label="Modo de ortografía">
           <button type="button" class="al-seg-btn ${mode === 'practica' ? 'is-active' : ''}" data-omode="practica">Práctica guiada</button>
-          <button type="button" class="al-seg-btn ${mode === 'repaso_fallos' ? 'is-active' : ''}" data-omode="repaso_fallos">Cola de fallos (${lProg.missedOrthoIds.length})</button>
+          <button type="button" class="al-seg-btn ${mode === 'repaso_fallos' ? 'is-active' : ''}" data-omode="repaso_fallos" ${lProg.missedOrthoIds.length === 0 && mode !== 'repaso_fallos' ? 'disabled title="Sin fallos pendientes para repasar"' : ''}>Cola de fallos (${lProg.missedOrthoIds.length})</button>
           <button type="button" class="al-seg-btn ${mode === 'examen' ? 'is-active' : ''}" data-omode="examen">Mini-examen (10) · Récord ${lProg.bestExamScore}%</button>
         </div>
         <div class="al-seg-tabs" aria-label="Filtro por tema ortográfico">

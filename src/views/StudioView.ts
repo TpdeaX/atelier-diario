@@ -34,6 +34,7 @@ import {
   NotebookDoc,
   PaperStyle,
 } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -377,20 +378,33 @@ export class StudioView {
                 (p) =>
                   `<button type="button" class="al-swatch ${this.color === p.hex ? 'is-active' : ''}" data-color="${p.hex}" title="${p.name}" style="background:${p.hex}"></button>`
               ).join('')}
-              <select id="al-stroke-size" class="al-mini-select" aria-label="Grosor">
-                <option value="2.5" ${this.strokeWidth === 2.5 ? 'selected' : ''}>Fino</option>
-                <option value="4" ${this.strokeWidth === 4 ? 'selected' : ''}>Medio</option>
-                <option value="8" ${this.strokeWidth === 8 ? 'selected' : ''}>Grueso</option>
-              </select>
+              ${renderCustomSelect({
+                id: 'al-stroke-size',
+                value: String(this.strokeWidth),
+                ariaLabel: 'Grosor del trazo',
+                className: 'al-cselect-mini',
+                searchable: false,
+                options: [
+                  { value: '2.5', label: 'Fino' },
+                  { value: '4', label: 'Medio' },
+                  { value: '8', label: 'Grueso' },
+                ],
+              })}
               ${
                 doc.kind === 'notebook'
-                  ? `
-                <select id="al-paper-style" class="al-mini-select" aria-label="Tipo de hoja">
-                  <option value="dotted" ${doc.paper === 'dotted' ? 'selected' : ''}>Punteado</option>
-                  <option value="grid" ${doc.paper === 'grid' ? 'selected' : ''}>Cuadriculado</option>
-                  <option value="lined" ${doc.paper === 'lined' ? 'selected' : ''}>Rayado</option>
-                  <option value="blank" ${doc.paper === 'blank' ? 'selected' : ''}>Blanco</option>
-                </select>`
+                  ? renderCustomSelect({
+                      id: 'al-paper-style',
+                      value: doc.paper,
+                      ariaLabel: 'Tipo de hoja',
+                      className: 'al-cselect-mini',
+                      searchable: false,
+                      options: [
+                        { value: 'dotted', label: 'Punteado' },
+                        { value: 'grid', label: 'Cuadriculado' },
+                        { value: 'lined', label: 'Rayado' },
+                        { value: 'blank', label: 'Blanco' },
+                      ],
+                    })
                   : ''
               }
             </div>
@@ -434,6 +448,7 @@ export class StudioView {
     this.fgCtx = this.fgCanvas.getContext('2d')!;
 
     this.bindEvents(container);
+    bindCustomControls(container);
     bindDidacticBar(container, 'studio', () => this.paintShell(container));
     bindTutorialBanners(container);
     void this.renderAllLayers();
@@ -838,14 +853,14 @@ export class StudioView {
       });
     });
 
-    container.querySelector<HTMLSelectElement>('#al-stroke-size')?.addEventListener('change', (e) => {
-      this.strokeWidth = parseFloat((e.target as HTMLSelectElement).value) || 4;
+    container.querySelector('#al-stroke-size')?.addEventListener('change', (e) => {
+      this.strokeWidth = parseFloat((e.target as HTMLInputElement).value) || 4;
       this.saveStudioPrefs();
     });
 
-    container.querySelector<HTMLSelectElement>('#al-paper-style')?.addEventListener('change', (e) => {
+    container.querySelector('#al-paper-style')?.addEventListener('change', (e) => {
       const doc = this.activeDoc();
-      doc.paper = (e.target as HTMLSelectElement).value as PaperStyle;
+      doc.paper = (e.target as HTMLInputElement).value as PaperStyle;
       this.persistActiveDoc();
       void this.renderAllLayers();
     });

@@ -2,6 +2,7 @@ import { Icons } from '../icons';
 import { cloudSync } from '../services/CloudSync';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, PracticeModuleId } from '../types';
+import { MODULE_UX_META } from './ModuleMeta';
 
 export interface DidacticBarOptions {
   moduleId: PracticeModuleId;
@@ -38,16 +39,19 @@ export function difficultyLabel(level: DifficultyLevel): string {
 }
 
 export function renderDidacticBar(opts: DidacticBarOptions): string {
+  const profile = lifeStore.get();
   const diff = lifeStore.getDifficulty(opts.moduleId);
   const pct = Math.max(0, Math.min(100, Math.round(opts.progressPct)));
   const hints = opts.difficultyHints ?? DEFAULT_HINTS;
   const syncMeta = cloudSync.getSyncMeta();
+  const meta = MODULE_UX_META[opts.moduleId];
+  const todayDone = Boolean(meta && profile.todayHabits[meta.habitKey]);
   const saveLabel = syncMeta.configured
-    ? `Guardado · Nube (${syncMeta.spaceCode})`
-    : 'Guardado local';
+    ? `Nube (${syncMeta.spaceCode})`
+    : 'Auto-guardado local';
 
   return `
-    <section class="al-didactic-bar" data-didactic-mod="${opts.moduleId}" aria-label="Progreso y dificultad del módulo">
+    <section class="al-didactic-bar" data-didactic-mod="${opts.moduleId}" aria-label="Progreso, meta de hoy y dificultad del módulo">
       <div class="al-didactic-progress">
         <div class="al-didactic-prog-head">
           <span class="al-didactic-label">${esc(opts.progressLabel)}</span>
@@ -55,9 +59,17 @@ export function renderDidacticBar(opts: DidacticBarOptions): string {
         </div>
         <progress class="al-didactic-meter" value="${pct}" max="100" aria-label="${esc(opts.progressLabel)}: ${pct}%"></progress>
         <div class="al-didactic-meta">
-          <span>${esc(opts.progressDetail ?? 'Tu progreso se guarda automáticamente en cada acción.')}</span>
+          <span>${esc(opts.progressDetail ?? 'Tu progreso se guarda automáticamente en este dispositivo.')}</span>
           ${opts.extraMetric ? `<span class="al-didactic-extra">${esc(opts.extraMetric)}</span>` : ''}
         </div>
+        ${
+          meta
+            ? `<div class="al-today-goal ${todayDone ? 'is-done' : ''}">
+                ${todayDone ? Icons.check(13) : Icons.target(13)}
+                <span><strong>${todayDone ? 'Hábito de hoy completado:' : 'Para completar hoy:'}</strong> ${esc(meta.todayRule)}</span>
+              </div>`
+            : ''
+        }
       </div>
 
       <div class="al-didactic-controls">
@@ -71,20 +83,27 @@ export function renderDidacticBar(opts: DidacticBarOptions): string {
                   class="al-diff-btn ${diff === d.id ? 'is-active' : ''}"
                   data-diff-set="${d.id}"
                   aria-pressed="${diff === d.id}"
+                  title="${esc(hints[d.id])}"
                 >${d.label}</button>`
             ).join('')}
           </div>
           <small class="al-diff-hint">${esc(hints[diff])}</small>
         </div>
 
-        <button
-          type="button"
-          class="al-save-chip ${syncMeta.configured ? 'is-cloud' : ''}"
-          data-didactic-save="1"
-          title="Forzar guardado inmediato en local y Supabase"
-        >
-          ${Icons.check(13)}<span>${esc(saveLabel)}</span>
-        </button>
+        ${
+          syncMeta.configured
+            ? `<button
+                type="button"
+                class="al-save-chip is-cloud"
+                data-didactic-save="1"
+                title="Sincronizar progreso ahora con Supabase"
+              >
+                ${Icons.cloud(13)}<span>${esc(saveLabel)}</span>
+              </button>`
+            : `<span class="al-save-chip is-passive" title="Cada cambio se guarda automáticamente en este navegador. Conecta Supabase arriba para sincronizar entre dispositivos.">
+                ${Icons.check(13)}<span>${esc(saveLabel)}</span>
+              </span>`
+        }
       </div>
     </section>
   `;
@@ -110,14 +129,10 @@ export function bindDidacticBar(
   const saveBtn = bar.querySelector<HTMLButtonElement>('[data-didactic-save]');
   saveBtn?.addEventListener('click', async () => {
     const span = saveBtn.querySelector('span');
-    if (span) span.textContent = 'Guardando...';
+    if (span) span.textContent = 'Sincronizando...';
     const ok = await lifeStore.pushNow();
     if (span) {
-      span.textContent = ok
-        ? 'Sincronizado ahora'
-        : cloudSync.isConfigured()
-          ? 'Guardado local (sin red)'
-          : 'Guardado en este dispositivo';
+      span.textContent = ok ? 'Sincronizado ahora' : 'Guardado local (sin red)';
     }
     saveBtn.classList.add('is-saved-flash');
     window.setTimeout(() => saveBtn.classList.remove('is-saved-flash'), 1200);

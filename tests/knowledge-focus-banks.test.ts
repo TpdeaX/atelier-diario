@@ -82,10 +82,14 @@ describe('KnowledgeBank: ortografia, vocabulario, frases y clasicos', () => {
       `esperado >= 28, obtuvo ${CLASSIC_WIKISOURCE_SUGGESTIONS.length}`
     );
     const titles = new Set<string>();
+    const queries = new Set<string>();
     for (const c of CLASSIC_WIKISOURCE_SUGGESTIONS) {
       const norm = c.title.trim().toLowerCase();
       assert.ok(!titles.has(norm), `clasico duplicado: ${c.title}`);
       titles.add(norm);
+      const normQ = c.query.trim().toLowerCase();
+      assert.ok(!queries.has(normQ), `query duplicada: ${c.query}`);
+      queries.add(normQ);
       assert.ok(c.query.trim().length >= 3);
       assert.ok(c.note.trim().length >= 10);
       assert.ok(!EMOJI_RE.test(`${c.title} ${c.query} ${c.note}`));

@@ -1635,8 +1635,8 @@ class LifeStore {
         };
       case 'finance':
         return {
-          label: `Finanzas Personales · ${pr.finance.activeTab === 'metas' ? 'Metas' : pr.finance.activeTab === 'compuesto' ? 'Interés compuesto' : pr.finance.activeTab === 'criterio' ? 'Criterio financiero' : 'Presupuesto 50/30/20'}`,
-          detail: `${pr.finance.transactions.length} movimientos · ${pr.finance.goals.length} metas`,
+          label: `Finanzas y Ahorro · ${pr.finance.activeTab === 'metas' ? 'Metas' : pr.finance.activeTab === 'compuesto' ? 'Interés compuesto' : pr.finance.activeTab === 'criterio' ? 'Criterio financiero' : 'Presupuesto 50/30/20'}`,
+          detail: `${pr.finance.transactions.length} ${pr.finance.transactions.length === 1 ? 'movimiento' : 'movimientos'} · ${pr.finance.goals.length} ${pr.finance.goals.length === 1 ? 'meta' : 'metas'}`,
         };
       case 'vitality':
         return {

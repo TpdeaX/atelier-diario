@@ -9,6 +9,7 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, ModuleId } from '../types';
+import { bindCustomControls, renderCustomDate, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -215,6 +216,7 @@ export class CompassView {
     `;
 
     this.bindEvents(container);
+    bindCustomControls(container);
     bindDidacticBar(container, 'compass', () => this.render(container, this.onNavigate));
     bindTutorialBanners(container);
   }
@@ -251,7 +253,11 @@ export class CompassView {
             </div>
             <label class="al-inline-range">
               <span>Fecha</span>
-              <input type="date" id="al-comp-day" value="${esc(this.selectedDay)}" />
+              ${renderCustomDate({
+                id: 'al-comp-day',
+                value: this.selectedDay,
+                ariaLabel: 'Fecha del diario (dd/mm/aaaa)',
+              })}
             </label>
           </div>
 
@@ -398,11 +404,21 @@ export class CompassView {
               <label><span>Objetivo a 90 días</span><input type="text" id="al-okr-title" placeholder="Ej. Terminar proyecto de grado con excelencia" required /></label>
               <label>
                 <span>Área de vida</span>
-                <select id="al-okr-area">
-                  ${WHEEL_OF_LIFE_AREAS.map((a) => `<option value="${esc(a.label)}">${esc(a.label)}</option>`).join('')}
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-okr-area',
+                  value: WHEEL_OF_LIFE_AREAS[0]?.label ?? 'Salud',
+                  ariaLabel: 'Área de vida de la meta',
+                  options: WHEEL_OF_LIFE_AREAS.map((a) => ({ value: a.label, label: a.label })),
+                })}
               </label>
-              <label><span>Fecha objetivo</span><input type="date" id="al-okr-date" value="${defaultTargetDate90()}" required /></label>
+              <label>
+                <span>Fecha objetivo</span>
+                ${renderCustomDate({
+                  id: 'al-okr-date',
+                  value: defaultTargetDate90(),
+                  ariaLabel: 'Fecha objetivo (dd/mm/aaaa)',
+                })}
+              </label>
             </div>
             <label>
               <span>Hitos clave (uno por línea, 2 a 6 hitos medibles)</span>
@@ -719,7 +735,7 @@ export class CompassView {
     container.querySelector('#al-okr-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const title = container.querySelector<HTMLInputElement>('#al-okr-title')?.value.trim() ?? '';
-      const area = container.querySelector<HTMLSelectElement>('#al-okr-area')?.value ?? 'Propósito';
+      const area = container.querySelector<HTMLInputElement>('#al-okr-area')?.value ?? 'Propósito';
       const targetDate = container.querySelector<HTMLInputElement>('#al-okr-date')?.value ?? defaultTargetDate90();
       const msRaw = container.querySelector<HTMLTextAreaElement>('#al-okr-milestones')?.value ?? '';
       const milestones = msRaw.split('\n').map((s) => s.trim()).filter(Boolean);

@@ -6,6 +6,7 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, FinanceTransaction } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -121,9 +122,9 @@ export class FinanceView {
 
         ${renderDidacticBar({
           moduleId: 'finance',
-          progressLabel: `Dominio financiero (${prog.quizMasteredIds.length}/${FINANCE_QUIZ_CASES.length} retos · ${prog.goals.length} metas)`,
+          progressLabel: `Dominio financiero (${prog.quizMasteredIds.length}/${FINANCE_QUIZ_CASES.length} retos · ${prog.goals.length} ${prog.goals.length === 1 ? 'meta' : 'metas'})`,
           progressPct: masteryPct,
-          progressDetail: `${prog.transactions.length} movimientos registrados · Simulador guardado en ${prog.currency}`,
+          progressDetail: `${prog.transactions.length} ${prog.transactions.length === 1 ? 'movimiento registrado' : 'movimientos registrados'} · Simulador en ${prog.currency}`,
           difficultyHints: FIN_DIFF_HINTS,
           extraMetric: `Nivel ${difficultyLabel(diff)}`,
         })}
@@ -156,6 +157,7 @@ export class FinanceView {
     `;
 
     this.bindEvents(container, activeQuiz, quizPool.length);
+    bindCustomControls(container);
     bindDidacticBar(container, 'finance', () => {
       this.quizPicked = null;
       lifeStore.updateProgress('finance', { quizIdx: 0 });
@@ -194,12 +196,17 @@ export class FinanceView {
         <form id="al-fin-tx-form" class="al-form-grid-3" style="margin-top:8px">
           <label>
             <span>Tipo</span>
-            <select id="al-fin-kind">
-              <option value="income">Ingreso</option>
-              <option value="need" selected>Necesidad esencial (meta <= 50%)</option>
-              <option value="want">Deseo / estilo de vida (meta <= 30%)</option>
-              <option value="saving">Ahorro / inversión (meta >= 20%)</option>
-            </select>
+            ${renderCustomSelect({
+              id: 'al-fin-kind',
+              value: 'need',
+              ariaLabel: 'Tipo de movimiento',
+              options: [
+                { value: 'income', label: 'Ingreso' },
+                { value: 'need', label: 'Necesidad esencial (máx. 50%)' },
+                { value: 'want', label: 'Deseo / estilo de vida (máx. 30%)' },
+                { value: 'saving', label: 'Ahorro / inversión (mín. 20%)' },
+              ],
+            })}
           </label>
           <label>
             <span>Concepto</span>
@@ -216,17 +223,17 @@ export class FinanceView {
 
         <div class="al-study-grid" style="margin-top:14px">
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Necesidades</strong><span class="al-mastery-badge ${needPct > 50 ? 'is-warn' : ''}">${needPct}% (meta <= 50%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Necesidades</strong><span class="al-mastery-badge ${needPct > 50 ? 'is-warn' : ''}">${needPct}% (meta ≤ 50%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, needPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, need)}</span>
           </div>
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Deseos</strong><span class="al-mastery-badge ${wantPct > 30 ? 'is-warn' : ''}">${wantPct}% (meta <= 30%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Deseos</strong><span class="al-mastery-badge ${wantPct > 30 ? 'is-warn' : ''}">${wantPct}% (meta ≤ 30%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, wantPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, want)}</span>
           </div>
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Ahorro</strong><span class="al-mastery-badge ${savingPct < 20 && income > 0 ? 'is-warn' : ''}">${savingPct}% (meta >= 20%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Ahorro</strong><span class="al-mastery-badge ${savingPct < 20 && income > 0 ? 'is-warn' : ''}">${savingPct}% (meta ≥ 20%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, savingPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, saving)}</span>
           </div>
@@ -445,7 +452,7 @@ export class FinanceView {
 
     container.querySelector('#al-fin-tx-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const kind = container.querySelector<HTMLSelectElement>('#al-fin-kind')!.value as FinanceTransaction['kind'];
+      const kind = container.querySelector<HTMLInputElement>('#al-fin-kind')!.value as FinanceTransaction['kind'];
       const label = container.querySelector<HTMLInputElement>('#al-fin-label')!.value.trim();
       const amount = parseFloat(container.querySelector<HTMLInputElement>('#al-fin-amount')!.value);
       if (!label || !Number.isFinite(amount) || amount <= 0) return;

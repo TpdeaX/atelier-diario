@@ -48,8 +48,8 @@ export function renderTutorialBanner(spec: SectionTutorialSpec): string {
     >
       <div class="al-tutorial-head">
         <div class="al-tutorial-title-wrap">
-          <span class="al-tutorial-badge">${isDone ? Icons.check(14) : Icons.bulb(14)}<span>${isDone ? 'Guía completada' : 'Guía rápida'}</span></span>
-          <strong class="al-tutorial-title">${escHtml(spec.moduleName)} · ${escHtml(spec.sectionName)}</strong>
+          <span class="al-tutorial-badge">${isDone ? Icons.check(13) : Icons.helpCircle(13)}<span>${isDone ? 'Guía vista' : 'Cómo usar'}</span></span>
+          <strong class="al-tutorial-title">${escHtml(spec.sectionName)}</strong>
           <span class="al-tutorial-summary">${escHtml(spec.summary)}</span>
         </div>
         <div class="al-tutorial-actions">
@@ -57,16 +57,16 @@ export function renderTutorialBanner(spec: SectionTutorialSpec): string {
             type="button"
             class="al-btn al-btn-sm al-tutorial-done-btn ${isDone ? 'al-btn-primary' : ''}"
             aria-pressed="${isDone}"
-            title="Marcar esta guía como dominada (se guarda en tu perfil)"
+            title="Marcar esta guía como vista (suma +15 XP una vez)"
           >
-            ${Icons.check(13)}<span>${isDone ? 'Dominada' : 'Marcar entendida'}</span>
+            ${Icons.check(13)}<span>${isDone ? 'Vista' : 'Entendido'}</span>
           </button>
           <button
             type="button"
             class="al-btn al-btn-sm al-tutorial-toggle"
             aria-expanded="${isOpen}"
           >
-            ${Icons.chevronDown(14)}<span class="al-tutorial-toggle-label">${isOpen ? 'Ocultar tutorial' : 'Tutorial'}</span>
+            ${Icons.chevronDown(14)}<span class="al-tutorial-toggle-label">${isOpen ? 'Ocultar pasos' : 'Ver pasos'}</span>
           </button>
         </div>
       </div>
@@ -95,7 +95,7 @@ export function bindTutorialBanners(root: HTMLElement): void {
       box.dataset.tutOpen = nextOpen ? '1' : '0';
       toggleBtn.setAttribute('aria-expanded', String(nextOpen));
       if (labelEl) {
-        labelEl.textContent = nextOpen ? 'Ocultar tutorial' : 'Tutorial';
+        labelEl.textContent = nextOpen ? 'Ocultar pasos' : 'Ver pasos';
       }
       bodyEl.hidden = !nextOpen;
       if (id) lifeStore.setTutorialOpen(id, nextOpen);
@@ -108,9 +108,9 @@ export function bindTutorialBanners(root: HTMLElement): void {
       doneBtn.classList.toggle('al-btn-primary', done);
       doneBtn.setAttribute('aria-pressed', String(done));
       const span = doneBtn.querySelector('span');
-      if (span) span.textContent = done ? 'Dominada' : 'Marcar entendida';
+      if (span) span.textContent = done ? 'Vista' : 'Entendido';
       const badgeSpan = box.querySelector('.al-tutorial-badge span');
-      if (badgeSpan) badgeSpan.textContent = done ? 'Guía completada' : 'Guía rápida';
+      if (badgeSpan) badgeSpan.textContent = done ? 'Guía vista' : 'Cómo usar';
     });
   });
 }

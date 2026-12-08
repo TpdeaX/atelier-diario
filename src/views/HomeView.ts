@@ -1,6 +1,6 @@
 import { DRAWING_LESSONS } from '../data/DrawingBank';
 import { PHRASES_BANK, VOCABULARY_DECK } from '../data/KnowledgeBank';
-import { SINGING_DRILLS, SINGING_SONGS } from '../data/SingingBank';
+import { SINGING_SONGS } from '../data/SingingBank';
 import { Icons } from '../icons';
 import { cloudSync } from '../services/CloudSync';
 import { buildHomeCockpit } from '../services/HomeRecommendations';
@@ -15,240 +15,185 @@ import {
 import { lifeStore } from '../state/LifeStore';
 import { HabitKey, ModuleId, PracticeModuleId } from '../types';
 import { difficultyLabel } from '../ui/DidacticBar';
+import { AtelierTrack, MODULE_ORDER, MODULE_UX_META } from '../ui/ModuleMeta';
 
-type AtelierTrack = 'all' | 'estudio' | 'expresion' | 'bienestar';
+type TrackFilter = 'all' | AtelierTrack;
 
 interface AtelierModuleCard {
   id: PracticeModuleId;
   title: string;
-  track: Exclude<AtelierTrack, 'all'>;
+  track: AtelierTrack;
   trackLabel: string;
   subtitle: string;
   icon: (s?: number) => string;
   habitKey: HabitKey;
   badgeText: string;
+  todayRule: string;
 }
 
-const TRACK_TABS: { id: AtelierTrack; label: string }[] = [
+const GUIDE_SEEN_KEY = 'atelier_home_guide_seen_v1';
+
+const TRACK_TABS: { id: TrackFilter; label: string }[] = [
   { id: 'all', label: 'Todos los talleres (17)' },
   { id: 'estudio', label: 'Mente y Estudio (7)' },
   { id: 'expresion', label: 'Expresión y Arte (5)' },
   { id: 'bienestar', label: 'Bienestar y Vida (5)' },
 ];
 
-const HABIT_LABELS: { key: HabitKey; label: string; target: ModuleId }[] = [
-  { key: 'read', label: 'Lectura online', target: 'reader' },
-  { key: 'studio', label: 'Cuaderno y PDF', target: 'studio' },
-  { key: 'calligraphy', label: 'Caligrafía', target: 'calligraphy' },
-  { key: 'drawing', label: 'Dibujo guiado', target: 'drawing' },
-  { key: 'typing', label: 'Mecanografía', target: 'typing' },
-  { key: 'language', label: 'Ortografía y léxico', target: 'language' },
-  { key: 'mindset', label: 'Frases e ideas', target: 'mindset' },
-  { key: 'focuslab', label: 'Oratoria y enfoque', target: 'focuslab' },
-  { key: 'singing', label: 'Canto y afinación', target: 'singing' },
-  { key: 'calm', label: 'Calma y respiración', target: 'calm' },
-  { key: 'critical', label: 'Pensamiento crítico', target: 'critical' },
-  { key: 'writing', label: 'Escritura clara', target: 'writing' },
-  { key: 'finance', label: 'Finanzas personales', target: 'finance' },
-  { key: 'vitality', label: 'Postura Pro', target: 'vitality' },
-  { key: 'compass', label: 'Brújula personal', target: 'compass' },
-  { key: 'career', label: 'Social y carrera', target: 'career' },
-  { key: 'guides', label: 'Rutas YouTube', target: 'guides' },
-];
-
 export class HomeView {
   private wikiCache: WikiSummary | null = null;
   private wikiLoading = false;
   private wikiError = '';
-  private activeTrack: AtelierTrack = 'all';
+  private activeTrack: TrackFilter = 'all';
   private searchQuery = '';
   private lastUmbralSnap: UmbralSnapshot | null = null;
+  private forceShowGuide: boolean | null = null;
+
+  private isGuideVisible(doneCount: number, totalXp: number): boolean {
+    if (this.forceShowGuide !== null) return this.forceShowGuide;
+    try {
+      if (localStorage.getItem(GUIDE_SEEN_KEY) === '1') return false;
+    } catch {
+      // Ignore storage errors
+    }
+    return doneCount === 0 && totalXp === 0;
+  }
 
   private buildModules(): AtelierModuleCard[] {
     const profile = lifeStore.get();
+    const syncConfigured = cloudSync.isConfigured();
+
+    const makeCard = (
+      id: PracticeModuleId,
+      subtitle: string,
+      icon: (s?: number) => string,
+      fallbackBadge: string
+    ): AtelierModuleCard => {
+      const meta = MODULE_UX_META[id];
+      return {
+        id,
+        title: meta.title,
+        track: meta.track,
+        trackLabel: meta.trackLabel,
+        subtitle,
+        icon,
+        habitKey: meta.habitKey,
+        badgeText: profile.todayHabits[meta.habitKey] ? 'Hecho hoy' : fallbackBadge,
+        todayRule: meta.todayRule,
+      };
+    };
+
     return [
-      {
-        id: 'reader',
-        title: 'Biblioteca y Lector',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle:
-          profile.bookmarks.length > 0
-            ? `${profile.bookmarks.length} marcadores · ${profile.readerFontSize}px`
-            : 'Wikisource, Open Library y lectura RSVP',
-        icon: Icons.book,
-        habitKey: 'read',
-        badgeText: profile.todayHabits.read ? 'Hecho hoy' : 'Lectura',
-      },
-      {
-        id: 'studio',
-        title: 'Cuaderno y PDF',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: 'Anotaciones vectoriales tipo tablet y biblioteca PDF',
-        icon: Icons.tablet,
-        habitKey: 'studio',
-        badgeText: profile.todayHabits.studio ? 'Hecho hoy' : 'Sincronizado',
-      },
-      {
-        id: 'language',
-        title: 'Ortografía y Léxico',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: `${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal} aciertos · ${profile.savedWords.length} palabras`,
-        icon: Icons.spell,
-        habitKey: 'language',
-        badgeText: profile.todayHabits.language ? 'Hecho hoy' : 'Idioma',
-      },
-      {
-        id: 'focuslab',
-        title: 'Oratoria, SM-2 y Feynman',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: `${profile.stats.oratorySessions} exposiciones · ${profile.stats.recallReviewed} evocaciones`,
-        icon: Icons.mic,
-        habitKey: 'focuslab',
-        badgeText: profile.todayHabits.focuslab ? 'Hecho hoy' : 'Recall',
-      },
-      {
-        id: 'critical',
-        title: 'Pensamiento Crítico',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: `${profile.progress.critical.masteredIds.length}/18 casos · ${profile.progress.critical.decisions.length} matrices`,
-        icon: Icons.scale,
-        habitKey: 'critical',
-        badgeText: profile.todayHabits.critical ? 'Hecho hoy' : 'Criterio',
-      },
-      {
-        id: 'typing',
-        title: 'Mecanografía',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: `Récord PC ${profile.stats.bestWpmPc} · Móvil ${profile.stats.bestWpmMobile} PPM`,
-        icon: Icons.keyboard,
-        habitKey: 'typing',
-        badgeText: profile.todayHabits.typing ? 'Hecho hoy' : 'Velocidad',
-      },
-      {
-        id: 'guides',
-        title: 'Rutas y YouTube',
-        track: 'estudio',
-        trackLabel: 'Mente y Estudio',
-        subtitle: `${profile.progress.guides.completedSteps.length} etapas hechas · Rutas guiadas de aprendizaje`,
-        icon: Icons.youtube,
-        habitKey: 'guides',
-        badgeText: profile.todayHabits.guides ? 'Hecho hoy' : 'Rutas',
-      },
-      {
-        id: 'drawing',
-        title: 'Taller de Dibujo',
-        track: 'expresion',
-        trackLabel: 'Expresión y Arte',
-        subtitle:
-          profile.stats.drawingSheets > 0
-            ? `${profile.stats.drawingSheets} láminas · ${DRAWING_LESSONS.length} lecciones y lienzo libre`
-            : `${DRAWING_LESSONS.length} lecciones guiadas, perspectiva y simetría`,
-        icon: Icons.palette,
-        habitKey: 'drawing',
-        badgeText: profile.todayHabits.drawing ? 'Hecho hoy' : 'Dibujo',
-      },
-      {
-        id: 'calligraphy',
-        title: 'Taller de Caligrafía',
-        track: 'expresion',
-        trackLabel: 'Expresión y Arte',
-        subtitle: `${profile.stats.calligraphySheets} hojas practicadas · Pauta 55°`,
-        icon: Icons.pen,
-        habitKey: 'calligraphy',
-        badgeText: profile.todayHabits.calligraphy ? 'Hecho hoy' : 'Trazos',
-      },
-      {
-        id: 'singing',
-        title: 'Estudio de Canto',
-        track: 'expresion',
-        trackLabel: 'Expresión y Arte',
-        subtitle:
-          profile.stats.singingBestCents !== null
-            ? `Mejor ±${profile.stats.singingBestCents}c · ${SINGING_SONGS.length} canciones · ${SINGING_DRILLS.length} rutinas`
-            : `${SINGING_SONGS.length} canciones, calentamiento 5 min y afinador`,
-        icon: Icons.mic,
-        habitKey: 'singing',
-        badgeText: profile.todayHabits.singing ? 'Hecho hoy' : 'Voz',
-      },
-      {
-        id: 'writing',
-        title: 'Escritura Clara',
-        track: 'expresion',
-        trackLabel: 'Expresión y Arte',
-        subtitle: `${profile.progress.writing.completedIds.length}/9 retos · Analizador de claridad en vivo`,
-        icon: Icons.feather,
-        habitKey: 'writing',
-        badgeText: profile.todayHabits.writing ? 'Hecho hoy' : 'Síntesis',
-      },
-      {
-        id: 'mindset',
-        title: 'Frases y Creatividad',
-        track: 'expresion',
-        trackLabel: 'Expresión y Arte',
-        subtitle: `${profile.favoritePhraseIds.length} favoritas · ${profile.customPhrases.length} propias · SCAMPER`,
-        icon: Icons.bulb,
-        habitKey: 'mindset',
-        badgeText: profile.todayHabits.mindset ? 'Hecho hoy' : 'Ideas',
-      },
-      {
-        id: 'compass',
-        title: 'Brújula Personal',
-        track: 'bienestar',
-        trackLabel: 'Bienestar y Vida',
-        subtitle: `${Object.keys(profile.progress.compass.dailyLogs).length} diarios · ${profile.progress.compass.okrs.length}/3 OKRs · Anti-hábitos`,
-        icon: Icons.compass,
-        habitKey: 'compass',
-        badgeText: profile.todayHabits.compass ? 'Hecho hoy' : 'Brújula',
-      },
-      {
-        id: 'calm',
-        title: 'Centro de Calma',
-        track: 'bienestar',
-        trackLabel: 'Bienestar y Vida',
-        subtitle:
-          profile.stats.calmSessions > 0
-            ? `${profile.stats.calmSessions} sesiones · SOS Pánico y ${profile.reframeLog.length} reencuadres`
-            : 'SOS Pánico inmediato, 5-4-3-2-1 y respiración',
-        icon: Icons.wind,
-        habitKey: 'calm',
-        badgeText: 'SOS Calma',
-      },
-      {
-        id: 'vitality',
-        title: 'Postura Pro y Energía',
-        track: 'bienestar',
-        trackLabel: 'Bienestar y Vida',
-        subtitle: `${profile.progress.vitality.completedRoutines} pausas · Webcam local, mapa corporal y 21 días`,
-        icon: Icons.activity,
-        habitKey: 'vitality',
-        badgeText: profile.todayHabits.vitality ? 'Hecho hoy' : 'Postura Pro',
-      },
-      {
-        id: 'finance',
-        title: 'Finanzas y Ahorro',
-        track: 'bienestar',
-        trackLabel: 'Bienestar y Vida',
-        subtitle: `${profile.progress.finance.transactions.length} movimientos · 50/30/20 e interés compuesto`,
-        icon: Icons.wallet,
-        habitKey: 'finance',
-        badgeText: profile.todayHabits.finance ? 'Hecho hoy' : 'Finanzas',
-      },
-      {
-        id: 'career',
-        title: 'Social y Carrera',
-        track: 'bienestar',
-        trackLabel: 'Bienestar y Vida',
-        subtitle: `${profile.progress.career.masteredScenarioIds.length}/18 casos · Entrevistas STAR y Brag Doc`,
-        icon: Icons.briefcase,
-        habitKey: 'career',
-        badgeText: profile.todayHabits.career ? 'Hecho hoy' : 'Carrera',
-      },
+      makeCard(
+        'reader',
+        profile.bookmarks.length > 0
+          ? `${profile.bookmarks.length} marcadores · ${profile.readerFontSize}px`
+          : 'Wikisource, Open Library y lectura RSVP',
+        Icons.book,
+        'Lectura'
+      ),
+      makeCard(
+        'studio',
+        'Anotaciones vectoriales tipo tablet y biblioteca PDF',
+        Icons.tablet,
+        syncConfigured ? 'En nube' : 'Cuaderno'
+      ),
+      makeCard(
+        'language',
+        `${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal} aciertos · ${profile.savedWords.length} palabras`,
+        Icons.spell,
+        'Idioma'
+      ),
+      makeCard(
+        'focuslab',
+        `${profile.stats.oratorySessions} exposiciones · ${profile.stats.recallReviewed} evocaciones`,
+        Icons.mic,
+        'Recall'
+      ),
+      makeCard(
+        'critical',
+        `${profile.progress.critical.masteredIds.length}/18 casos · ${profile.progress.critical.decisions.length} matrices`,
+        Icons.scale,
+        'Criterio'
+      ),
+      makeCard(
+        'typing',
+        `Récord PC ${profile.stats.bestWpmPc} · Móvil ${profile.stats.bestWpmMobile} PPM`,
+        Icons.keyboard,
+        'Velocidad'
+      ),
+      makeCard(
+        'guides',
+        `${profile.progress.guides.completedSteps.length} etapas hechas · Rutas guiadas`,
+        Icons.youtube,
+        'Rutas'
+      ),
+      makeCard(
+        'drawing',
+        profile.stats.drawingSheets > 0
+          ? `${profile.stats.drawingSheets} láminas · ${DRAWING_LESSONS.length} lecciones`
+          : `${DRAWING_LESSONS.length} lecciones guiadas, perspectiva y simetría`,
+        Icons.palette,
+        'Dibujo'
+      ),
+      makeCard(
+        'calligraphy',
+        `${profile.stats.calligraphySheets} hojas practicadas · Pauta 55°`,
+        Icons.pen,
+        'Trazos'
+      ),
+      makeCard(
+        'singing',
+        profile.stats.singingBestCents !== null
+          ? `Mejor ±${profile.stats.singingBestCents}c · ${SINGING_SONGS.length} canciones`
+          : `${SINGING_SONGS.length} canciones, calentamiento 5 min y afinador`,
+        Icons.mic,
+        'Voz'
+      ),
+      makeCard(
+        'writing',
+        `${profile.progress.writing.completedIds.length}/9 retos · Analizador de claridad`,
+        Icons.feather,
+        'Síntesis'
+      ),
+      makeCard(
+        'mindset',
+        `${profile.favoritePhraseIds.length} favoritas · ${profile.customPhrases.length} propias · SCAMPER`,
+        Icons.bulb,
+        'Ideas'
+      ),
+      makeCard(
+        'compass',
+        `${Object.keys(profile.progress.compass.dailyLogs).length} diarios · ${profile.progress.compass.okrs.length}/3 OKRs`,
+        Icons.compass,
+        'Brújula'
+      ),
+      makeCard(
+        'calm',
+        profile.stats.calmSessions > 0
+          ? `${profile.stats.calmSessions} sesiones · SOS y ${profile.reframeLog.length} reencuadres`
+          : 'SOS Pánico inmediato, 5-4-3-2-1 y respiración',
+        Icons.wind,
+        'SOS Calma'
+      ),
+      makeCard(
+        'vitality',
+        `${profile.progress.vitality.completedRoutines} pausas · Mapa corporal y 21 días`,
+        Icons.activity,
+        'Postura Pro'
+      ),
+      makeCard(
+        'finance',
+        `${profile.progress.finance.transactions.length} movimientos · 50/30/20 y metas`,
+        Icons.wallet,
+        'Finanzas'
+      ),
+      makeCard(
+        'career',
+        `${profile.progress.career.masteredScenarioIds.length}/18 casos · Entrevistas STAR`,
+        Icons.briefcase,
+        'Carrera'
+      ),
     ];
   }
 
@@ -262,9 +207,7 @@ export class HomeView {
     const mastery = lifeStore.getOverallMasterySummary();
     const syncMeta = cloudSync.getSyncMeta();
     const xpRemaining = Math.max(0, mastery.nextLevelXp - mastery.totalXp);
-    const saveStatusLabel = syncMeta.configured
-      ? `Nube (${syncMeta.spaceCode})`
-      : 'Guardado local';
+    const guideOpen = this.isGuideVisible(doneCount, mastery.totalXp);
 
     const dayIdx = Math.floor(Date.now() / (1000 * 60 * 60 * 24));
     const dailyPhrase = PHRASES_BANK[dayIdx % PHRASES_BANK.length];
@@ -288,6 +231,9 @@ export class HomeView {
       return Icons.sparkles(size);
     };
 
+    const firstRec = cockpit.recommended[0];
+    const firstRecTitle = firstRec ? MODULE_UX_META[firstRec.moduleId].title : 'Ortografía y Léxico';
+
     const resumeHtml = cockpit.resume
       ? `
         <div class="al-cockpit-resume">
@@ -302,17 +248,17 @@ export class HomeView {
           <p class="al-muted" style="margin:0;font-size:0.84rem">${esc(cockpit.resume.detail)}</p>
           <div class="al-tool-group" style="margin-top:8px">
             <button type="button" class="al-btn al-btn-primary" data-nav="${cockpit.resume.moduleId}">
-              ${Icons.play(14)}<span>Continuar taller</span>
+              ${Icons.play(14)}<span>Continuar aquí</span>
             </button>
           </div>
         </div>`
       : `
         <div class="al-cockpit-resume">
-          <strong class="al-cockpit-resume-title">Listo para empezar tu sesión</strong>
-          <p class="al-muted" style="margin:0;font-size:0.84rem">Abre cualquier taller y aquí quedará guardado exactamente dónde te quedaste.</p>
+          <strong class="al-cockpit-resume-title">Primera sesión del día</strong>
+          <p class="al-muted" style="margin:0;font-size:0.84rem">Abre un taller para empezar. Cada actividad completada guarda tu avance y suma XP.</p>
           <div class="al-tool-group" style="margin-top:8px">
-            <button type="button" class="al-btn al-btn-primary" data-nav="${cockpit.recommended[0]?.moduleId ?? 'language'}">
-              ${Icons.play(14)}<span>Empezar recomendación</span>
+            <button type="button" class="al-btn al-btn-primary" data-nav="${firstRec?.moduleId ?? 'language'}">
+              ${Icons.play(14)}<span>Empezar: ${esc(firstRecTitle)}</span>
             </button>
           </div>
         </div>`;
@@ -320,7 +266,7 @@ export class HomeView {
     const recentHtml =
       cockpit.recent.length > 0
         ? `
-        <div class="al-recent-strip" aria-label="Últimos módulos visitados">
+        <div class="al-recent-strip" aria-label="Últimos talleres visitados">
           <span class="al-diff-caption">Recientes:</span>
           ${cockpit.recent
             .map(
@@ -354,7 +300,7 @@ export class HomeView {
               </button>`
             )
             .join('')
-        : `<p class="al-muted" style="margin:4px 0 0;font-size:0.85rem">Todo limpio: sin lecturas a medias ni fallos pendientes.</p>`;
+        : `<p class="al-muted" style="margin:4px 0 0;font-size:0.85rem">Todo al día: sin lecturas a medias ni fallos pendientes.</p>`;
 
     const recommendedHtml = cockpit.recommended
       .map(
@@ -374,6 +320,7 @@ export class HomeView {
         </button>`
       )
       .join('');
+
     const q = this.searchQuery.trim().toLowerCase();
     const visibleModules = modules.filter((m) => {
       if (this.activeTrack !== 'all' && m.track !== this.activeTrack) return false;
@@ -387,7 +334,7 @@ export class HomeView {
         const modDiff = difficultyLabel(lifeStore.getDifficulty(item.id));
         const doneToday = profile.todayHabits[item.habitKey];
         return `
-          <button type="button" class="al-dir-card ${doneToday ? 'is-done-today' : ''}" data-nav="${item.id}" data-track="${item.track}">
+          <button type="button" class="al-dir-card ${doneToday ? 'is-done-today' : ''}" data-nav="${item.id}" data-track="${item.track}" title="${esc(item.todayRule)}">
             <div class="al-mod-head">
               <span class="al-track-pill">${esc(item.trackLabel)}</span>
               <span class="al-mod-icon-box" aria-hidden="true">${item.icon(16)}</span>
@@ -401,7 +348,7 @@ export class HomeView {
                 <div class="al-tile-prog-fill" style="width:${modPct}%"></div>
               </div>
               <div class="al-tile-prog-meta">
-                <span>${esc(item.badgeText)} · ${esc(modDiff)}</span>
+                <span class="${doneToday ? 'is-done-meta' : ''}">${esc(item.badgeText)} · ${esc(modDiff)}</span>
                 <strong>${modPct}%</strong>
               </div>
             </div>
@@ -409,12 +356,13 @@ export class HomeView {
       })
       .join('');
 
-    const habitChips = HABIT_LABELS.map((h) => {
-      const done = profile.todayHabits[h.key];
+    const habitChips = MODULE_ORDER.map((id) => {
+      const meta = MODULE_UX_META[id];
+      const done = profile.todayHabits[meta.habitKey];
       return `
-        <button type="button" class="al-habit-chip ${done ? 'is-done' : ''}" data-nav="${h.target}">
-          <span class="al-habit-check">${done ? Icons.check(13) : ''}</span>
-          <span>${h.label}</span>
+        <button type="button" class="al-habit-chip ${done ? 'is-done' : ''}" data-nav="${id}" title="${esc(meta.todayRule)}">
+          <span class="al-habit-name">${esc(meta.title)}</span>
+          <span class="al-habit-state" aria-hidden="true">${done ? Icons.check(13) : Icons.arrowUpRight(13)}</span>
         </button>
       `;
     }).join('');
@@ -430,36 +378,65 @@ export class HomeView {
             <div>
               <h1 class="al-home-h1">Tu Taller de Hoy</h1>
               <p class="al-muted" style="margin:2px 0 0; font-size:0.84rem;">
-                ${doneCount}/${HABIT_LABELS.length} hábitos hoy · ${mastery.totalXp} XP · Faltan ${xpRemaining} XP para Nv ${mastery.level + 1}
+                ${doneCount}/${MODULE_ORDER.length} hábitos hoy · ${mastery.totalXp} XP · Faltan ${xpRemaining} XP para Nivel ${mastery.level + 1}
               </p>
             </div>
           </div>
 
           <div class="al-didactic-progress" style="max-width:300px;">
             <div class="al-didactic-prog-head">
-              <span class="al-didactic-label">Avance Nivel ${mastery.level + 1}</span>
+              <span class="al-didactic-label">Avance hacia Nivel ${mastery.level + 1}</span>
               <strong class="al-didactic-pct">${mastery.levelPct}%</strong>
             </div>
             <progress class="al-didactic-meter" value="${mastery.levelPct}" max="100" aria-label="Progreso hacia el siguiente nivel: ${mastery.levelPct}%"></progress>
             <div class="al-didactic-meta">
               <span class="al-inline-ico">${Icons.star(13)}<span>Racha: ${profile.dailyStreak === 1 ? '1 día' : `${profile.dailyStreak} días`}</span></span>
-              <span class="al-inline-ico">${Icons.book(13)}<span>Guías: ${profile.progress.tutorialsDone.length}</span></span>
+              <span class="al-inline-ico">${Icons.book(13)}<span>Guías vistas: ${profile.progress.tutorialsDone.length}</span></span>
             </div>
           </div>
 
           <div class="al-tool-group">
-            <button type="button" class="al-save-chip ${syncMeta.configured ? 'is-cloud' : ''}" id="al-home-sync-now" title="Guardar y sincronizar progreso ahora">
-              ${syncMeta.configured ? Icons.cloud(13) : Icons.check(13)}<span>${saveStatusLabel}</span>
+            <button type="button" class="al-btn al-btn-sm" id="al-home-help-toggle" aria-expanded="${guideOpen}">
+              ${Icons.helpCircle(14)}<span>${guideOpen ? 'Ocultar guía' : '¿Cómo funciona?'}</span>
             </button>
-            <a class="al-btn" href="${resolveEcoUrl('directorio')}">Directorio y Ruta 15m →</a>
+            ${
+              syncMeta.configured
+                ? `<button type="button" class="al-save-chip is-cloud" id="al-home-sync-now" title="Sincronizar progreso ahora con Supabase">
+                    ${Icons.cloud(13)}<span>Nube (${esc(syncMeta.spaceCode)})</span>
+                  </button>`
+                : `<button type="button" class="al-save-chip is-passive" id="al-home-open-backup" title="Guardado automático en este navegador. Haz clic para respaldo o nube.">
+                    ${Icons.check(13)}<span>Auto-guardado local</span>
+                  </button>`
+            }
+            <a class="al-btn" href="${resolveEcoUrl('directorio')}" title="Volver al portal principal con UNUmbral y OMNI ARENA">Directorio del Ecosistema →</a>
           </div>
         </section>
+
+        ${
+          guideOpen
+            ? `
+          <section class="al-panel al-onboard-strip" aria-label="Guía rápida de inicio">
+            <div class="al-onboard-head">
+              <div>
+                <strong>¿Por dónde empiezo? No tienes que hacer los 17 talleres hoy</strong>
+                <p class="al-muted">Elige 1 actividad según tu tiempo. Cada taller tiene arriba un aviso de <em>«Para completar hoy»</em> que marca el hábito y suma XP al instante.</p>
+              </div>
+              <button type="button" class="al-btn al-btn-sm" id="al-home-guide-dismiss">Entendido</button>
+            </div>
+            <div class="al-onboard-picks">
+              <button type="button" class="al-btn al-btn-sm al-btn-primary" data-nav="language">${Icons.spell(14)}<span>5 min · Ortografía y Léxico</span></button>
+              <button type="button" class="al-btn al-btn-sm" data-nav="drawing">${Icons.palette(14)}<span>5 min · Taller de Dibujo</span></button>
+              <button type="button" class="al-btn al-btn-sm" data-nav="calm">${Icons.wind(14)}<span>2 min · Centro de Calma</span></button>
+            </div>
+          </section>`
+            : ''
+        }
 
         <section class="al-cockpit-grid" aria-label="Continuar y recomendaciones de Atelier">
           <article class="al-panel al-cockpit-card is-active-leg">
             <div class="al-card-head">
               <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.play(14)}</span><span>Donde lo dejaste</span></h2>
-              <span class="al-muted" style="font-size:0.76rem">Autoguardado</span>
+              <span class="al-muted" style="font-size:0.76rem">Auto-guardado</span>
             </div>
             ${resumeHtml}
             ${recentHtml}
@@ -499,31 +476,43 @@ export class HomeView {
               id="al-home-search"
               class="al-home-search"
               value="${esc(this.searchQuery)}"
-              placeholder="Buscar en los 17 talleres..."
+              placeholder="Buscar taller (ej. dibujo, finanzas, calma)..."
               aria-label="Buscar taller de Atelier Diario"
             />
           </div>
         </section>
 
+        ${
+          q || this.activeTrack !== 'all'
+            ? `<div class="al-search-count-bar">
+                <span>Mostrando <strong>${visibleModules.length}</strong> de ${modules.length} talleres</span>
+                ${q ? `<button type="button" class="al-link-btn" id="al-clear-inline-search">Limpiar filtro</button>` : ''}
+              </div>`
+            : ''
+        }
+
         <section class="al-dir-grid" aria-label="Los 17 talleres de Atelier Diario">
           ${
             tilesHtml ||
-            `<div class="al-panel al-muted" style="grid-column:1 / -1;">Sin talleres que coincidan con "${esc(this.searchQuery)}". <button type="button" class="al-link-btn" id="al-clear-home-search">Limpiar búsqueda</button></div>`
+            `<div class="al-panel al-muted" style="grid-column:1 / -1;">Sin talleres que coincidan con «${esc(this.searchQuery)}». <button type="button" class="al-link-btn" id="al-clear-home-search">Limpiar búsqueda</button></div>`
           }
         </section>
 
         <section class="al-pulse-row">
           <div class="al-panel al-habits-card">
             <div class="al-card-head">
-              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.activity(14)}</span><span>Ritmo de hoy (${doneCount}/${HABIT_LABELS.length})</span></h2>
+              <div>
+                <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.activity(14)}</span><span>Ritmo de hoy (${doneCount}/${MODULE_ORDER.length})</span></h2>
+                <p class="al-muted" style="margin:3px 0 0;font-size:0.8rem;">Se marca automáticamente al completar una actividad dentro del taller. Toca uno para ir directo:</p>
+              </div>
               <span class="al-streak-badge al-inline-ico">${Icons.star(13)}<span>${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span></span>
             </div>
             <div class="al-habits-list">${habitChips}</div>
             <div class="al-mini-metrics">
-              <div><span>Dibujo</span><strong>${profile.stats.drawingSheets}</strong></div>
-              <div><span>Ortografía</span><strong>${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal}</strong></div>
-              <div><span>Tipeo PC / Móvil</span><strong>${profile.stats.bestWpmPc} / ${profile.stats.bestWpmMobile}</strong></div>
-              <div><span>Calma</span><strong>${profile.stats.calmSessions}</strong></div>
+              <div><span>Dibujo</span><strong>${profile.stats.drawingSheets} ${profile.stats.drawingSheets === 1 ? 'lámina' : 'láminas'}</strong></div>
+              <div><span>Ortografía</span><strong>${profile.stats.orthographyCorrect}/${profile.stats.orthographyTotal} aciertos</strong></div>
+              <div><span>Récord tipeo</span><strong>${profile.stats.bestWpmPc} PC · ${profile.stats.bestWpmMobile} Móv PPM</strong></div>
+              <div><span>Calma</span><strong>${profile.stats.calmSessions} ${profile.stats.calmSessions === 1 ? 'sesión' : 'sesiones'}</strong></div>
             </div>
           </div>
 
@@ -531,7 +520,7 @@ export class HomeView {
             <div class="al-card-head">
               <div>
                 <h2>Pulso académico (UNUmbral)</h2>
-                <p class="al-muted" id="al-umbral-status">Sincronizando horario y tareas...</p>
+                <p class="al-muted" id="al-umbral-status">Consultando horario y tareas...</p>
               </div>
               <div class="al-tool-group">
                 <label class="al-btn" title="Importar respaldo JSON exportado desde UNUmbral">
@@ -569,7 +558,7 @@ export class HomeView {
           <article class="al-panel al-capsule">
             <div class="al-card-head">
               <h2>Dato vivo de Wikipedia</h2>
-              <button type="button" class="al-icon-btn" id="al-wiki-refresh" title="Cargar otro tema">${Icons.refresh(16)}</button>
+              <button type="button" class="al-icon-btn" id="al-wiki-refresh" title="Cargar otro tema" aria-label="Cargar otro tema de Wikipedia">${Icons.refresh(16)}</button>
             </div>
             <div id="al-wiki-slot"></div>
           </article>
@@ -577,17 +566,37 @@ export class HomeView {
       </div>
     `;
 
+    container.querySelector('#al-home-help-toggle')?.addEventListener('click', () => {
+      this.forceShowGuide = !guideOpen;
+      try {
+        if (!this.forceShowGuide) localStorage.setItem(GUIDE_SEEN_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      this.render(container, navigate, openModal);
+    });
+
+    container.querySelector('#al-home-guide-dismiss')?.addEventListener('click', () => {
+      this.forceShowGuide = false;
+      try {
+        localStorage.setItem(GUIDE_SEEN_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      this.render(container, navigate, openModal);
+    });
+
+    container.querySelector('#al-home-open-backup')?.addEventListener('click', () => {
+      openModal?.('cloud');
+    });
+
     container.querySelector('#al-home-sync-now')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
       const span = btn.querySelector('span');
-      if (span) span.textContent = 'Guardando...';
+      if (span) span.textContent = 'Sincronizando...';
       const ok = await lifeStore.pushNow();
       if (span) {
-        span.textContent = ok
-          ? 'Sincronizado ahora'
-          : cloudSync.isConfigured()
-            ? 'Guardado local (sin red)'
-            : 'Guardado en este dispositivo';
+        span.textContent = ok ? 'Sincronizado ahora' : 'Guardado local (sin red)';
       }
       btn.classList.add('is-saved-flash');
       window.setTimeout(() => btn.classList.remove('is-saved-flash'), 1200);
@@ -599,7 +608,7 @@ export class HomeView {
 
     container.querySelectorAll<HTMLButtonElement>('[data-track-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeTrack = btn.dataset.trackTab as AtelierTrack;
+        this.activeTrack = btn.dataset.trackTab as TrackFilter;
         this.render(container, navigate, openModal);
       });
     });
@@ -617,6 +626,12 @@ export class HomeView {
     });
 
     container.querySelector('#al-clear-home-search')?.addEventListener('click', () => {
+      this.searchQuery = '';
+      this.activeTrack = 'all';
+      this.render(container, navigate, openModal);
+    });
+
+    container.querySelector('#al-clear-inline-search')?.addEventListener('click', () => {
       this.searchQuery = '';
       this.activeTrack = 'all';
       this.render(container, navigate, openModal);
@@ -667,18 +682,21 @@ export class HomeView {
       this.lastUmbralSnap = snap;
       if (snap.source === 'none') {
         umbralStatus.textContent =
-          'Sin datos de UNUmbral en este origen. Abre UNUmbral o activa la Nube para verlos aquí.';
-        umbralBody.innerHTML = openModal
-          ? '<button type="button" class="al-btn" id="al-umbral-open-cloud">Configurar Nube</button>'
-          : '';
+          'Aún no hay datos de UNUmbral en este navegador. Abre UNUmbral o configura la nube para ver tu horario y tareas aquí.';
+        umbralBody.innerHTML = `
+          <div class="al-umbral-empty">
+            <p class="al-muted" style="margin:0;font-size:0.84rem;">Cuando uses UNUmbral en este dispositivo o en la misma nube, aquí verás tus huecos libres y entregas prioritarias.</p>
+            ${openModal ? '<div class="al-tool-group"><button type="button" class="al-btn al-btn-sm" id="al-umbral-open-cloud">Conectar Supabase</button></div>' : ''}
+          </div>
+        `;
         umbralBody.querySelector('#al-umbral-open-cloud')?.addEventListener('click', () => openModal?.('cloud'));
         return;
       }
       const originLabel =
         snap.source === 'indexeddb'
-          ? 'En vivo desde UmbralDB'
+          ? 'En vivo desde UNUmbral'
           : snap.source === 'supabase'
-            ? 'Sincronizado desde Supabase'
+            ? 'Sincronizado desde la nube'
             : 'Respaldo JSON cargado';
       umbralStatus.textContent = `${originLabel} · ${snap.todayClassesCount} clases hoy · ${snap.pendingCount} tareas pendientes`;
 

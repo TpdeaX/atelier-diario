@@ -5,12 +5,23 @@ import { listNotebooks, saveNotebook } from '../services/NotebookStore';
 import { directoryStore } from '../state/DirectoryStore';
 import { lifeStore } from '../state/LifeStore';
 import { DeviceProfile, DirectoryConfig, LifeProfile, NotebookDoc, ThemeMode } from '../types';
+import { bindCustomControls, renderCustomSelect } from './CustomControls';
 
 export type ActiveModalType = 'none' | 'cloud' | 'profile';
+
+function esc(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export class EcosystemModals {
   private activeModal: ActiveModalType = 'none';
   private cloudFeedback = '';
+  private pasteTokenOpen = false;
   private busy = false;
   private onRerender: () => void;
 
@@ -21,11 +32,13 @@ export class EcosystemModals {
   public open(type: ActiveModalType): void {
     this.activeModal = type;
     this.cloudFeedback = '';
+    this.pasteTokenOpen = false;
     this.onRerender();
   }
 
   public close(): void {
     this.activeModal = 'none';
+    this.pasteTokenOpen = false;
     this.onRerender();
   }
 
@@ -40,90 +53,118 @@ export class EcosystemModals {
     const meta = cloudSync.getSyncMeta();
     const lastSyncText = meta.lastSyncAt
       ? new Date(meta.lastSyncAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
-      : 'Sin sincronizar aún';
+      : 'Aún sin sincronizar';
+    const openTech = Boolean(meta.lastError) || (!meta.configured && Boolean(cfg.supabaseUrl));
 
     return `
       <div class="al-modal-backdrop" id="al-eco-modal-backdrop">
-        <div class="al-modal-dialog al-panel" role="dialog" aria-modal="true" aria-label="Centro de Nube Supabase">
+        <div class="al-modal-dialog al-panel" role="dialog" aria-modal="true" aria-label="Respaldo y Nube">
           <div class="al-card-head">
             <div>
-              <h2>Nube Supabase y Respaldo del Ecosistema</h2>
-              <p class="al-muted">Guarda y sincroniza en vivo tu Directorio, configuraciones de cada módulo, hábitos, glosario, cuadernos/PDFs, UNUmbral y OMNI ARENA.</p>
+              <h2>Respaldo y Nube del Ecosistema</h2>
+              <p class="al-muted">${
+                meta.configured
+                  ? `Sincronización activa en el espacio «${esc(meta.spaceCode)}». Tus apuntes, hábitos y metas se guardan en este dispositivo y en Supabase.`
+                  : 'Ahora todo se guarda automáticamente en este dispositivo. Si usas PC y celular, puedes exportar un archivo o conectar tu espacio en Supabase.'
+              }</p>
             </div>
-            <button type="button" class="al-icon-btn" id="al-eco-modal-close" title="Cerrar">×</button>
+            <button type="button" class="al-icon-btn" id="al-eco-modal-close" title="Cerrar" aria-label="Cerrar">×</button>
           </div>
 
           <div class="al-cloud-scope-strip">
-            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">Directorio y Perfil</span>
-            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">8 Módulos Atelier</span>
+            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">${meta.configured ? 'Nube activa' : 'Solo dispositivo'}</span>
+            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">17 Talleres Atelier</span>
             <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">Cuadernos y PDFs</span>
-            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">UNUmbral</span>
-            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">OMNI ARENA</span>
-            <span class="al-mono-pill">Último sync: ${lastSyncText}</span>
+            <span class="al-scope-pill ${meta.configured ? 'is-ok' : ''}">UNUmbral y Arena</span>
+            <span class="al-mono-pill">${lastSyncText}</span>
           </div>
 
-          <form class="al-reframe-form" id="al-eco-cloud-form">
-            <div class="al-form-grid-2">
-              <label>
-                <span>URL del proyecto Supabase</span>
-                <input type="url" id="al-eco-sb-url" value="${cfg.supabaseUrl}" placeholder="https://tuproyecto.supabase.co" />
-              </label>
-              <label>
-                <span>Código de espacio compartido</span>
-                <input type="text" id="al-eco-sb-space" value="${cfg.spaceCode}" placeholder="joseph-espacio" />
-              </label>
-            </div>
-            <label>
-              <span>Supabase Anon Public Key</span>
-              <input type="text" id="al-eco-sb-key" value="${cfg.supabaseAnonKey}" placeholder="eyJhbGciOi..." />
-            </label>
-            <label class="al-inline-check">
-              <input type="checkbox" id="al-eco-sb-auto" ${cfg.autoSync ? 'checked' : ''} />
-              <span>Guardar automáticamente cada cambio en tiempo real</span>
-            </label>
-
+          ${
+            meta.configured
+              ? `
             <div class="al-tool-group">
-              <button type="submit" class="al-btn al-btn-primary" ${this.busy ? 'disabled' : ''}>
-                ${Icons.cloud(15)}<span>${this.busy ? 'Conectando...' : 'Guardar y conectar todo'}</span>
-              </button>
-              <button type="button" class="al-btn" id="al-eco-sync-push" ${this.busy ? 'disabled' : ''}>
-                ${Icons.refresh(15)}<span>Sincronizar ahora</span>
+              <button type="button" class="al-btn al-btn-primary" id="al-eco-sync-push" ${this.busy ? 'disabled' : ''}>
+                ${Icons.refresh(15)}<span>${this.busy ? 'Sincronizando...' : 'Sincronizar ahora'}</span>
               </button>
               <button type="button" class="al-btn" id="al-eco-sync-pull" ${this.busy ? 'disabled' : ''}>
-                ${Icons.download(15)}<span>Traer desde nube</span>
+                ${Icons.download(15)}<span>Traer cambios desde la nube</span>
               </button>
-              <button type="button" class="al-btn" id="al-eco-copy-sql">Copiar SQL completo</button>
-            </div>
-          </form>
-
-          ${
-            this.cloudFeedback || meta.lastError
-              ? `<div class="al-feedback-banner">${this.cloudFeedback || meta.lastError}</div>`
+            </div>`
               : ''
           }
 
-          <div class="al-cloud-sections">
-            <div class="al-cloud-box">
-              <strong>Enlace rápido entre puertos/dispositivos</strong>
-              <p class="al-muted">Copia tus credenciales de Supabase en 1 clic para pegarlas rápido en UNUmbral o OMNI ARENA en desarrollo local.</p>
-              <div class="al-tool-group">
-                <button type="button" class="al-btn" id="al-eco-copy-token">Copiar llave rápida</button>
-                <button type="button" class="al-btn" id="al-eco-paste-token">Pegar llave rápida</button>
-              </div>
-            </div>
+          ${
+            this.cloudFeedback || meta.lastError
+              ? `<div class="al-feedback-banner" role="status">${esc(this.cloudFeedback || meta.lastError)}</div>`
+              : ''
+          }
 
-            <div class="al-cloud-box">
-              <strong>Respaldo completo en archivo (.json)</strong>
-              <p class="al-muted">Exporta o restaura en un solo archivo todo tu perfil, directorio, hábitos, notas y cuadernos.</p>
-              <div class="al-tool-group">
-                <button type="button" class="al-btn" id="al-eco-export-all">${Icons.download(14)}<span>Exportar todo</span></button>
-                <label class="al-btn">
-                  ${Icons.upload(14)}<span>Importar respaldo</span>
-                  <input type="file" id="al-eco-import-all" accept=".json,application/json" style="display:none" />
-                </label>
-              </div>
+          <div class="al-cloud-box">
+            <strong>Copia de seguridad en archivo (.json)</strong>
+            <p class="al-muted">La forma más simple de mover tu progreso sin configurar servidores: descarga todo en un archivo o cárgalo en otro navegador.</p>
+            <div class="al-tool-group">
+              <button type="button" class="al-btn al-btn-primary" id="al-eco-export-all">${Icons.download(14)}<span>Descargar respaldo (.json)</span></button>
+              <label class="al-btn">
+                ${Icons.upload(14)}<span>Restaurar desde archivo</span>
+                <input type="file" id="al-eco-import-all" accept=".json,application/json" style="display:none" />
+              </label>
             </div>
           </div>
+
+          <details class="al-advanced-details" ${openTech ? 'open' : ''}>
+            <summary>Configuración avanzada: conectar tu propio Supabase (opcional)</summary>
+            <div class="al-advanced-body">
+              <p class="al-muted" style="margin:0;font-size:0.83rem;">
+                Para desarrolladores o uso multi-dispositivo en tiempo real: 1) Crea un proyecto en Supabase, 2) copia y ejecuta el SQL en su SQL Editor, 3) pega aquí tu URL y llave pública.
+              </p>
+
+              <form class="al-reframe-form" id="al-eco-cloud-form">
+                <div class="al-form-grid-2">
+                  <label>
+                    <span>URL del proyecto Supabase</span>
+                    <input type="url" id="al-eco-sb-url" value="${esc(cfg.supabaseUrl)}" placeholder="Ej.: https://tuproyecto.supabase.co" />
+                  </label>
+                  <label>
+                    <span>Código de espacio compartido</span>
+                    <input type="text" id="al-eco-sb-space" value="${esc(cfg.spaceCode)}" placeholder="Ej.: mi-espacio-personal" />
+                  </label>
+                </div>
+                <label>
+                  <span>Llave pública (Anon Public Key)</span>
+                  <input type="text" id="al-eco-sb-key" value="${esc(cfg.supabaseAnonKey)}" placeholder="Ej.: eyJhbGciOi..." />
+                </label>
+                <label class="al-inline-check">
+                  <input type="checkbox" id="al-eco-sb-auto" ${cfg.autoSync ? 'checked' : ''} />
+                  <span>Sincronizar automáticamente cada cambio en tiempo real</span>
+                </label>
+
+                <div class="al-tool-group">
+                  <button type="submit" class="al-btn al-btn-primary" ${this.busy ? 'disabled' : ''}>
+                    ${Icons.cloud(15)}<span>${this.busy ? 'Conectando...' : 'Guardar y conectar'}</span>
+                  </button>
+                  <button type="button" class="al-btn" id="al-eco-copy-sql">Copiar SQL de tablas</button>
+                </div>
+              </form>
+
+              <div class="al-cloud-box">
+                <strong>Compartir credenciales con UNUmbral u OMNI ARENA</strong>
+                <p class="al-muted">Copia tus credenciales en un bloque para pegarlas rápido en las otras apps del ecosistema.</p>
+                <div class="al-tool-group">
+                  <button type="button" class="al-btn" id="al-eco-copy-token">Copiar llave rápida</button>
+                  <button type="button" class="al-btn" id="al-eco-paste-token">${this.pasteTokenOpen ? 'Cancelar pegado' : 'Pegar llave rápida'}</button>
+                </div>
+                ${
+                  this.pasteTokenOpen
+                    ? `
+                  <form class="al-inline-token-form" id="al-eco-paste-token-form">
+                    <input type="text" id="al-eco-token-input" placeholder="Pega aquí la llave rápida JSON..." required />
+                    <button type="submit" class="al-btn al-btn-sm al-btn-primary">Aplicar llave</button>
+                  </form>`
+                    : ''
+                }
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     `;
@@ -139,71 +180,81 @@ export class EcosystemModals {
           <div class="al-card-head">
             <div>
               <h2>Perfil y Configuración del Ecosistema</h2>
-              <p class="al-muted">Cada cambio se guarda al instante y se sincroniza con tu espacio en Supabase.</p>
+              <p class="al-muted">Personaliza tu nombre, apariencia y dispositivo. Pulsa «Guardar cambios» para aplicarlos y sincronizarlos.</p>
             </div>
-            <button type="button" class="al-icon-btn" id="al-eco-modal-close" title="Cerrar">×</button>
+            <button type="button" class="al-icon-btn" id="al-eco-modal-close" title="Cerrar" aria-label="Cerrar">×</button>
           </div>
 
           <form class="al-reframe-form" id="al-eco-profile-form">
             <div class="al-form-grid-2">
               <label>
                 <span>Tu nombre en cabecera</span>
-                <input type="text" id="al-prof-name" value="${dir.userName.replace(/"/g, '&quot;')}" required />
+                <input type="text" id="al-prof-name" value="${esc(dir.userName)}" placeholder="Ej.: Joseph Marquina" required />
               </label>
               <label>
                 <span>Sede o subtítulo</span>
-                <input type="text" id="al-prof-sub" value="${dir.userSubtitle.replace(/"/g, '&quot;')}" />
+                <input type="text" id="al-prof-sub" value="${esc(dir.userSubtitle)}" placeholder="Ej.: Sede Personal · Ecosistema" />
               </label>
             </div>
 
             <div class="al-form-grid-2">
               <label>
                 <span>Iniciales del avatar (2-3 letras)</span>
-                <input type="text" id="al-prof-init" maxlength="3" value="${dir.userInitials.replace(/"/g, '&quot;')}" />
+                <input type="text" id="al-prof-init" maxlength="3" value="${esc(dir.userInitials)}" placeholder="Ej.: JM" />
               </label>
               <label>
                 <span>Título del ecosistema</span>
-                <input type="text" id="al-prof-ecotitle" value="${dir.ecosystemTitle.replace(/"/g, '&quot;')}" />
+                <input type="text" id="al-prof-ecotitle" value="${esc(dir.ecosystemTitle)}" placeholder="Ej.: Ecosistema Atelier" />
               </label>
             </div>
 
             <label>
               <span>Subtítulo del directorio</span>
-              <input type="text" id="al-prof-ecosub" value="${dir.ecosystemSubtitle.replace(/"/g, '&quot;')}" />
+              <input type="text" id="al-prof-ecosub" value="${esc(dir.ecosystemSubtitle)}" placeholder="Ej.: Estudio, Universidad y Entrenamiento" />
             </label>
 
             <div class="al-form-grid-2">
               <label>
                 <span>Apariencia del sistema</span>
-                <select id="al-prof-theme">
-                  <option value="day" ${life.theme === 'day' ? 'selected' : ''}>Modo Día (Claro institucional)</option>
-                  <option value="night" ${life.theme === 'night' ? 'selected' : ''}>Modo Noche (Tinta oscura)</option>
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-prof-theme',
+                  value: life.theme,
+                  ariaLabel: 'Apariencia del sistema',
+                  options: [
+                    { value: 'day', label: 'Modo Día (Claro institucional)' },
+                    { value: 'night', label: 'Modo Noche (Tinta oscura)' },
+                  ],
+                })}
               </label>
               <label>
                 <span>Perfil de dispositivo</span>
-                <select id="al-prof-device">
-                  <option value="auto" ${life.deviceMode === 'auto' ? 'selected' : ''}>Automático (según pantalla)</option>
-                  <option value="pc" ${life.deviceMode === 'pc' ? 'selected' : ''}>Escritorio / Laptop (PC)</option>
-                  <option value="mobile" ${life.deviceMode === 'mobile' ? 'selected' : ''}>Celular / Táctil</option>
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-prof-device',
+                  value: life.deviceMode,
+                  ariaLabel: 'Perfil de dispositivo',
+                  options: [
+                    { value: 'auto', label: 'Automático (según pantalla)' },
+                    { value: 'pc', label: 'Escritorio / Laptop (PC)' },
+                    { value: 'mobile', label: 'Celular / Táctil' },
+                  ],
+                })}
               </label>
             </div>
 
             <div class="al-form-grid-2">
               <label>
-                <span>URL personalizada de UNUmbral (opcional)</span>
-                <input type="text" id="al-prof-url-unumbral" value="${dir.companionUrls.unumbral.replace(/"/g, '&quot;')}" placeholder="Vacío = detección automática" />
+                <span>URL de UNUmbral (opcional)</span>
+                <input type="text" id="al-prof-url-unumbral" value="${esc(dir.companionUrls.unumbral)}" placeholder="Vacío = detección automática" />
               </label>
               <label>
-                <span>URL personalizada de OMNI ARENA (opcional)</span>
-                <input type="text" id="al-prof-url-arena" value="${dir.companionUrls.arena.replace(/"/g, '&quot;')}" placeholder="Vacío = detección automática" />
+                <span>URL de OMNI ARENA (opcional)</span>
+                <input type="text" id="al-prof-url-arena" value="${esc(dir.companionUrls.arena)}" placeholder="Vacío = detección automática" />
               </label>
             </div>
 
             <div class="al-tool-group">
-              <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar configuración</span></button>
-              <button type="button" class="al-btn" id="al-prof-open-cloud">${Icons.cloud(15)}<span>Configurar Supabase</span></button>
+              <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar cambios</span></button>
+              <button type="button" class="al-btn" id="al-prof-open-cloud">${Icons.cloud(15)}<span>Respaldo y Supabase</span></button>
               <button type="button" class="al-btn" id="al-prof-reset-dir">Restaurar orden del Directorio</button>
             </div>
           </form>
@@ -215,10 +266,23 @@ export class EcosystemModals {
   public bind(root: HTMLElement): void {
     if (this.activeModal === 'none') return;
 
+    bindCustomControls(root);
+
     root.querySelector('#al-eco-modal-close')?.addEventListener('click', () => this.close());
     root.querySelector('#al-eco-modal-backdrop')?.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).id === 'al-eco-modal-backdrop') this.close();
     });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && this.activeModal !== 'none') {
+        const pickerOpen = document.getElementById('al-universal-picker-dialog')?.hasAttribute('open');
+        if (!pickerOpen) {
+          document.removeEventListener('keydown', onKeyDown);
+          this.close();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, { once: true });
 
     if (this.activeModal === 'cloud') {
       root.querySelector('#al-eco-cloud-form')?.addEventListener('submit', async (e) => {
@@ -260,7 +324,7 @@ export class EcosystemModals {
       root.querySelector('#al-eco-copy-sql')?.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
-          this.cloudFeedback = 'SQL completo copiado. Pégalo en Supabase -> SQL Editor -> Run.';
+          this.cloudFeedback = 'SQL copiado. Pégalo en Supabase -> SQL Editor -> Run.';
         } catch {
           this.cloudFeedback = 'Revisa el archivo supabase_setup.sql en la raíz del proyecto.';
         }
@@ -277,10 +341,17 @@ export class EcosystemModals {
         this.onRerender();
       });
 
-      root.querySelector('#al-eco-paste-token')?.addEventListener('click', async () => {
-        const raw = window.prompt('Pega aquí la llave rápida JSON de Supabase:');
-        if (!raw) return;
+      root.querySelector('#al-eco-paste-token')?.addEventListener('click', () => {
+        this.pasteTokenOpen = !this.pasteTokenOpen;
+        this.onRerender();
+      });
+
+      root.querySelector('#al-eco-paste-token-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const raw = root.querySelector<HTMLInputElement>('#al-eco-token-input')?.value ?? '';
+        if (!raw.trim()) return;
         if (cloudSync.importConfigToken(raw)) {
+          this.pasteTokenOpen = false;
           this.busy = true;
           this.onRerender();
           const res = await pushAndPullAllEcosystem();
@@ -359,8 +430,8 @@ export class EcosystemModals {
             arena: root.querySelector<HTMLInputElement>('#al-prof-url-arena')!.value,
           },
         });
-        lifeStore.setTheme(root.querySelector<HTMLSelectElement>('#al-prof-theme')!.value as ThemeMode);
-        lifeStore.setDeviceMode(root.querySelector<HTMLSelectElement>('#al-prof-device')!.value as DeviceProfile);
+        lifeStore.setTheme(root.querySelector<HTMLInputElement>('#al-prof-theme')!.value as ThemeMode);
+        lifeStore.setDeviceMode(root.querySelector<HTMLInputElement>('#al-prof-device')!.value as DeviceProfile);
         this.close();
       });
 

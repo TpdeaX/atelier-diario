@@ -2,6 +2,7 @@ import { PHRASES_BANK } from '../data/KnowledgeBank';
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, PhraseItem } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { shuffleBySeed } from '../ui/shuffle';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
@@ -341,12 +342,17 @@ export class MindsetView {
             <div class="al-form-grid-3">
               <label>
                 <span>Categoría</span>
-                <select id="al-mp-cat">
-                  <option value="mente">Mente fuerte</option>
-                  <option value="hablar">Hablar mejor</option>
-                  <option value="decisiones">Decisiones</option>
-                  <option value="calma">Calma</option>
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-mp-cat',
+                  value: 'mente',
+                  ariaLabel: 'Categoría de la frase',
+                  options: [
+                    { value: 'mente', label: 'Mente fuerte' },
+                    { value: 'hablar', label: 'Hablar mejor' },
+                    { value: 'decisiones', label: 'Decisiones' },
+                    { value: 'calma', label: 'Calma' },
+                  ],
+                })}
               </label>
               <label><span>Qué significa</span><input type="text" id="al-mp-meaning" placeholder="Resumen práctico" /></label>
               <label><span>Micro-acción</span><input type="text" id="al-mp-action" placeholder="Paso concreto para hoy" /></label>
@@ -407,6 +413,7 @@ export class MindsetView {
     `;
 
     this.bindEvents(container);
+    bindCustomControls(container);
     bindTutorialBanners(container);
     bindDidacticBar(container, 'mindset', () => {
       this.render(container);
@@ -765,7 +772,7 @@ export class MindsetView {
       e.preventDefault();
       const quote = container.querySelector<HTMLInputElement>('#al-mp-quote')!.value.trim();
       const author = container.querySelector<HTMLInputElement>('#al-mp-author')!.value.trim() || 'Nota personal';
-      const category = container.querySelector<HTMLSelectElement>('#al-mp-cat')!.value as PhraseItem['category'];
+      const category = container.querySelector<HTMLInputElement>('#al-mp-cat')!.value as PhraseItem['category'];
       const meaning = container.querySelector<HTMLInputElement>('#al-mp-meaning')!.value.trim() || 'Recordatorio personal.';
       const dailyAction = container.querySelector<HTMLInputElement>('#al-mp-action')!.value.trim() || 'Aplicarlo hoy una vez.';
       if (!quote) return;

@@ -440,7 +440,7 @@ export class TypingView {
   private sprintCurrentWord = SPRINT_WORDS[0];
 
   private lastWpm = 0;
-  private lastAcc = 100;
+  private lastAcc: number | null = null;
 
   constructor() {
     this.resetRound(false);
@@ -512,6 +512,8 @@ export class TypingView {
     this.finished = false;
     this.totalKeystrokes = 0;
     this.mistakeChars = {};
+    this.lastWpm = 0;
+    this.lastAcc = null;
 
     const prof = lifeStore.get();
     const prefs = prof.modulePrefs.typing;
@@ -626,7 +628,7 @@ export class TypingView {
           <button type="button" class="al-seg-btn ${pcMode === 'classic' ? 'is-active' : ''}" data-pcmode="classic">Párrafo clásico (${PC_TEXTS.classic.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'filas' ? 'is-active' : ''}" data-pcmode="filas">Filas guía (${PC_TEXTS.filas.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'codigo' ? 'is-active' : ''}" data-pcmode="codigo">Código JS/TS/Angular/SQL (${PC_TEXTS.codigo.length})</button>
-          <button type="button" class="al-seg-btn ${pcMode === 'adaptativo' ? 'is-active' : ''}" data-pcmode="adaptativo">Adaptativo (${weakKeys.length})</button>
+          <button type="button" class="al-seg-btn ${pcMode === 'adaptativo' ? 'is-active' : ''}" data-pcmode="adaptativo">Adaptativo (${weakKeys.length > 0 ? `${weakKeys.length} teclas` : 'sin fallos aún'})</button>
         </div>`
         : `
         <div class="al-seg-tabs" role="tablist" aria-label="Modos de mecanografía celular">
@@ -666,13 +668,19 @@ export class TypingView {
           difficultyHints: DIFFICULTY_HINTS,
         })}
 
-        <div class="al-toolbar">
-          <div class="al-seg-tabs" aria-label="Selector de dispositivo">
-            <button type="button" class="al-seg-btn ${pref === 'auto' ? 'is-active' : ''}" data-dev="auto">Automático (${eff === 'pc' ? 'PC' : 'Móvil'})</button>
-            <button type="button" class="al-seg-btn ${pref === 'pc' ? 'is-active' : ''}" data-dev="pc">${Icons.monitor(14)} <span>Escritorio</span></button>
-            <button type="button" class="al-seg-btn ${pref === 'mobile' ? 'is-active' : ''}" data-dev="mobile">${Icons.phone(14)} <span>Celular</span></button>
+        <div class="al-toolbar al-typing-toolbar">
+          <div class="al-typing-device-wrap">
+            <span class="al-diff-caption">Dispositivo</span>
+            <div class="al-seg-tabs" aria-label="Selector de dispositivo">
+              <button type="button" class="al-seg-btn ${pref === 'auto' ? 'is-active' : ''}" data-dev="auto">Automático (${eff === 'pc' ? 'PC' : 'Móvil'})</button>
+              <button type="button" class="al-seg-btn ${pref === 'pc' ? 'is-active' : ''}" data-dev="pc">${Icons.monitor(14)} <span>Escritorio</span></button>
+              <button type="button" class="al-seg-btn ${pref === 'mobile' ? 'is-active' : ''}" data-dev="mobile">${Icons.phone(14)} <span>Celular</span></button>
+            </div>
           </div>
-          ${modeTabs}
+          <div class="al-typing-modes-wrap">
+            <span class="al-diff-caption">Modo de práctica</span>
+            ${modeTabs}
+          </div>
         </div>
 
         ${renderTutorialBanner({
@@ -684,7 +692,7 @@ export class TypingView {
         <section class="al-panel al-typing-card">
           <div class="al-typing-stats">
             <div><span>Velocidad (meta ${goalWpm})</span><strong id="al-typ-wpm">${this.lastWpm} PPM</strong></div>
-            <div><span>Precisión</span><strong id="al-typ-acc">${this.lastAcc}%</strong></div>
+            <div><span>Precisión</span><strong id="al-typ-acc">${this.lastAcc === null ? '—' : `${this.lastAcc}%`}</strong></div>
             ${
               eff === 'mobile' && mMode === 'sprint30'
                 ? `<div><span>Tiempo / Palabras</span><strong id="al-typ-sprint">${this.sprintSeconds}s · ${this.sprintWordsDone}/${this.sprintWordsAttempted} pal.</strong></div>`
@@ -864,7 +872,7 @@ export class TypingView {
     const mMode = this.getActiveMobileMode();
     const diff = lifeStore.getDifficulty('typing');
     const goalWpm = GOAL_WPM_BY_DIFF[diff];
-    const metGoal = this.lastWpm >= goalWpm && this.lastAcc >= 85;
+    const metGoal = this.lastWpm >= goalWpm && (this.lastAcc ?? 0) >= 85;
     sumEl.classList.toggle('is-ok', metGoal);
     sumEl.classList.toggle('is-warn', !metGoal);
 
@@ -876,8 +884,8 @@ export class TypingView {
 
     const heading =
       eff === 'mobile' && mMode === 'sprint30'
-        ? `Ráfaga terminada: ${this.sprintWordsDone}/${this.sprintWordsAttempted} palabras (${this.lastWpm} PPM · ${this.lastAcc}% precisión)`
-        : `Texto completado a ${this.lastWpm} PPM (${this.lastAcc}% precisión)`;
+        ? `Ráfaga terminada: ${this.sprintWordsDone}/${this.sprintWordsAttempted} palabras (${this.lastWpm} PPM · ${this.lastAcc ?? 0}% precisión)`
+        : `Texto completado a ${this.lastWpm} PPM (${this.lastAcc ?? 0}% precisión)`;
 
     const goalNote = metGoal
       ? `Superaste la meta de nivel ${difficultyLabel(diff)} (${goalWpm} PPM). Sesión guardada.`
@@ -1003,13 +1011,13 @@ export class TypingView {
               this.lastAcc =
                 this.sprintWordsAttempted > 0
                   ? Math.round((this.sprintWordsDone / this.sprintWordsAttempted) * 100)
-                  : 100;
+                  : null;
               lifeStore.recordTypingSession(
                 'mobile',
                 'sprint30',
                 lifeStore.getDifficulty('typing'),
                 this.lastWpm,
-                this.lastAcc,
+                this.lastAcc ?? 0,
                 this.mistakeChars,
                 this.currentSampleId
               );

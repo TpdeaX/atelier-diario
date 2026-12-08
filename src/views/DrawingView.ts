@@ -22,6 +22,7 @@ import {
 } from '../services/OnlineApi';
 import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, DrawingGridMode, DrawingSymmetry, SavedCanvasStroke } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { renderYoutubeJumpCard } from '../ui/YoutubeJumpCard';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
@@ -92,6 +93,7 @@ export class DrawingView {
   private draggingVp: 'vp1' | 'vp2' | null = null;
 
   // Estado transitorio de Referencias de Internet / Calco (en memoria, sin inflar localStorage)
+  private lessonsCatalogOpen = false;
   private refPanelOpen = false;
   private refQuery = '';
   private refSource: DrawingRefSourceFilter = 'all';
@@ -233,130 +235,8 @@ export class DrawingView {
 
     const tutorialSpec = this.getTutorialSpec(isLessons);
 
-    container.innerHTML = `
-      <div class="al-page al-drawing-page">
-        <div class="al-module-hero" style="--mod-c1: #B45309; --mod-c2: #F59E0B;">
-          <div class="al-module-hero-id">
-            <div class="al-diamond-emblem is-sm" style="--em-c1: #B45309; --em-c2: #F59E0B;">
-              <span class="al-diamond-ring"></span>
-              <span class="al-diamond-core">${Icons.palette(20)}</span>
-            </div>
-            <div>
-              <h1>Taller de Dibujo Guiado</h1>
-              <p>${totalLessons} láminas paso a paso, ${DRAWING_CHALLENGES.length} retos creativos cronometrados y calco con borrador guardado.</p>
-            </div>
-          </div>
-          <div class="al-mono-pill">Láminas guardadas: ${profile.stats.drawingSheets}</div>
-        </div>
-
-        ${renderDidacticBar({
-          moduleId: 'drawing',
-          progressLabel: `Dominio de dibujo (${completedLessons}/${totalLessons} láminas · ${completedChallenges}/${DRAWING_CHALLENGES.length} retos)`,
-          progressPct: masteryPct,
-          progressDetail: isLessons && currentBest > 0 ? `Mejor cobertura en esta lámina: ${currentBest}%` : 'Tus trazos, herramientas y puntos de fuga se guardan automáticamente.',
-          difficultyHints: DRAWING_DIFF_HINTS,
-          extraMetric: `${this.strokes.length} trazos`,
-        })}
-
-        ${renderTutorialBanner(tutorialSpec)}
-
-        <div class="al-seg-tabs al-drawing-mode-tabs" role="tablist" aria-label="Modo de dibujo">
-          <button type="button" role="tab" aria-selected="${isLessons}" class="al-seg-btn ${isLessons ? 'is-active' : ''}" data-draw-mode="lessons">
-            ${Icons.layers(16)}<span>Lecciones Guiadas (${totalLessons})</span>
-          </button>
-          <button type="button" role="tab" aria-selected="${isChallenge}" class="al-seg-btn ${isChallenge ? 'is-active' : ''}" data-draw-mode="challenge">
-            ${Icons.check(16)}<span>Retos Creativos (${DRAWING_CHALLENGES.length})</span>
-          </button>
-          <button type="button" role="tab" aria-selected="${activeMode === 'free'}" class="al-seg-btn ${activeMode === 'free' ? 'is-active' : ''}" data-draw-mode="free">
-            ${Icons.palette(16)}<span>Lienzo Libre</span>
-          </button>
-        </div>
-
-        ${
-          isLessons
-            ? `
-          <section class="al-panel al-drawing-lessons-bar" aria-label="Selector de láminas">
-            <div class="al-drawing-blocks" role="group" aria-label="Bloques de aprendizaje">
-              ${DRAWING_BLOCKS.map(
-                (b) => `
-                <button type="button" class="al-btn al-btn-sm ${activeBlock === b.id ? 'al-btn-primary' : ''}" data-draw-block="${b.id}">
-                  <span>${esc(b.label)}</span>
-                </button>`
-              ).join('')}
-            </div>
-
-            <div class="al-drawing-lesson-pills" role="group" aria-label="Láminas del bloque">
-              ${blockLessons
-                .map((l, idxInBlock) => {
-                  const globalNum = DRAWING_LESSONS.findIndex((item) => item.id === l.id) + 1;
-                  const score = prog.mastery[l.id] ?? 0;
-                  const lDiff = getLessonDifficulty(l, idxInBlock);
-                  return `
-                  <button type="button" class="al-btn al-btn-sm ${l.id === activeLesson.id ? 'is-toggled' : ''}" data-draw-lesson="${l.id}">
-                    <span>${globalNum}. ${esc(l.title)}</span>
-                    ${score > 0 ? `<span class="al-mastery-badge">${score}%</span>` : lDiff === diff ? `<span class="al-mastery-badge is-warn">${difficultyLabel(lDiff)}</span>` : ''}
-                  </button>`;
-                })
-                .join('')}
-            </div>
-
-            <div class="al-drawing-tip-banner">
-              <div>
-                <strong>Lámina ${lessonIndex + 1}/${totalLessons} · ${esc(activeLesson.title)} ${currentBest > 0 ? `(Mejor: ${currentBest}%)` : ''}</strong>
-                <p>${esc(activeLesson.tip)}</p>
-                <div class="al-step-bar" aria-label="Revelado progresivo de guía">
-                  <span class="al-muted" style="font-size:0.76rem">Guía paso a paso:</span>
-                  <button type="button" class="al-step-pill ${activeGuideStep === 0 ? 'is-active' : ''}" data-guide-step="0">Completa (${totalGuideSteps})</button>
-                  ${activeLesson.guideSvgPaths
-                    .map(
-                      (_, sIdx) =>
-                        `<button type="button" class="al-step-pill ${activeGuideStep === sIdx + 1 ? 'is-active' : ''}" data-guide-step="${sIdx + 1}">Paso ${sIdx + 1}</button>`
-                    )
-                    .join('')}
-                </div>
-              </div>
-              <button type="button" class="al-btn al-btn-sm" id="al-draw-next-lesson" data-draw-next-lesson>
-                ${Icons.skip(15)}<span>Siguiente lámina</span>
-              </button>
-            </div>
-          </section>`
-            : ''
-        }
-
-        ${
-          isChallenge
-            ? `
-          <section class="al-panel al-drawing-lessons-bar" aria-label="Retos creativos guiados">
-            <div class="al-step-bar">
-              ${DRAWING_CHALLENGES.map((ch) => {
-                const done = prog.completedChallenges.includes(ch.id);
-                const cls = ch.id === activeChallenge.id ? 'is-active' : done ? 'is-done' : '';
-                return `<button type="button" class="al-step-pill ${cls}" data-draw-challenge="${ch.id}">${esc(ch.title)} · ${difficultyLabel(ch.difficulty)}${done ? ' · OK' : ''}</button>`;
-              }).join('')}
-            </div>
-            <div class="al-study-card" style="margin-top:10px">
-              <div class="al-didactic-prog-head">
-                <strong>${esc(activeChallenge.title)} (${activeChallenge.durationSec}s)</strong>
-                <span class="al-mastery-badge">${difficultyLabel(activeChallenge.difficulty)}${prog.completedChallenges.includes(activeChallenge.id) ? ' · Completado' : ''}</span>
-              </div>
-              <p class="al-muted" style="margin:0">${esc(activeChallenge.prompt)}</p>
-              <ol class="al-muted" style="margin:4px 0 6px;padding-left:18px;font-size:0.84rem">
-                ${activeChallenge.steps.map((s) => `<li>${esc(s)}</li>`).join('')}
-              </ol>
-              <div class="al-tool-group">
-                <button type="button" class="al-btn al-btn-sm al-btn-primary" id="al-draw-ch-timer">
-                  <span>${this.challengeTimerId ? `Tiempo: ${this.challengeRemainingSec}s (Pausar)` : `Iniciar cronómetro (${activeChallenge.durationSec}s)`}</span>
-                </button>
-                <button type="button" class="al-btn al-btn-sm" id="al-draw-ch-done">
-                  ${Icons.check(14)}<span>Marcar reto completado</span>
-                </button>
-              </div>
-            </div>
-          </section>`
-            : ''
-        }
-
-        <section class="al-panel al-drawing-ref-panel" aria-label="Referencias de Internet y Calco">
+    const refSectionHtml = `
+        <section class="al-panel al-drawing-ref-panel" id="al-draw-ref-section" aria-label="Referencias de Internet y Calco">
           <div class="al-drawing-ref-head">
             <div class="al-drawing-ref-head-title">
               ${Icons.search(17)}
@@ -388,11 +268,18 @@ export class DrawingView {
                   placeholder="Ej: hand anatomy, portrait, skull, botanical..."
                   aria-label="Buscar referencia visual en Internet"
                 />
-                <select class="al-drawing-ref-select" id="al-draw-ref-source" aria-label="Fuente de referencias">
-                  <option value="all"${this.refSource === 'all' ? ' selected' : ''}>Todas</option>
-                  <option value="wikimedia"${this.refSource === 'wikimedia' ? ' selected' : ''}>Wikimedia</option>
-                  <option value="cleveland"${this.refSource === 'cleveland' ? ' selected' : ''}>Museo CC0</option>
-                </select>
+                ${renderCustomSelect({
+                  id: 'al-draw-ref-source',
+                  value: this.refSource,
+                  ariaLabel: 'Fuente de referencias',
+                  className: 'al-cselect-mini',
+                  searchable: false,
+                  options: [
+                    { value: 'all', label: 'Todas' },
+                    { value: 'wikimedia', label: 'Wikimedia' },
+                    { value: 'cleveland', label: 'Museo CC0' },
+                  ],
+                })}
                 <button type="submit" class="al-btn al-btn-sm al-btn-primary" id="al-draw-ref-search-btn"${this.refSearching ? ' disabled' : ''}>
                   ${Icons.search(15)}<span>${this.refSearching ? 'Buscando...' : 'Buscar'}</span>
                 </button>
@@ -499,7 +386,147 @@ export class DrawingView {
             </div>`
               : ''
           }
-        </section>
+        </section>`;
+    const showRefAbove = this.refPanelOpen || Boolean(this.activeRef);
+
+    container.innerHTML = `
+      <div class="al-page al-drawing-page">
+        <div class="al-module-hero al-drawing-hero-compact" style="--mod-c1: #B45309; --mod-c2: #F59E0B;">
+          <div class="al-module-hero-id">
+            <div class="al-diamond-emblem is-sm" style="--em-c1: #B45309; --em-c2: #F59E0B;">
+              <span class="al-diamond-ring"></span>
+              <span class="al-diamond-core">${Icons.palette(20)}</span>
+            </div>
+            <div>
+              <h1>Taller de Dibujo Guiado</h1>
+              <p>${totalLessons} láminas paso a paso, ${DRAWING_CHALLENGES.length} retos y lienzo con borrador guardado.</p>
+            </div>
+          </div>
+          <div class="al-mono-pill">Láminas guardadas: ${profile.stats.drawingSheets}</div>
+        </div>
+
+        ${renderDidacticBar({
+          moduleId: 'drawing',
+          progressLabel: `Dominio de dibujo (${completedLessons}/${totalLessons} láminas · ${completedChallenges}/${DRAWING_CHALLENGES.length} retos)`,
+          progressPct: masteryPct,
+          progressDetail: isLessons && currentBest > 0 ? `Mejor cobertura en esta lámina: ${currentBest}%` : 'Tus trazos, herramientas y puntos de fuga se guardan automáticamente.',
+          difficultyHints: DRAWING_DIFF_HINTS,
+          extraMetric: `${this.strokes.length} trazos`,
+        })}
+
+        ${renderTutorialBanner(tutorialSpec)}
+
+        <div class="al-drawing-mode-row">
+          <div class="al-seg-tabs al-drawing-mode-tabs" role="tablist" aria-label="Modo de dibujo">
+            <button type="button" role="tab" aria-selected="${isLessons}" class="al-seg-btn ${isLessons ? 'is-active' : ''}" data-draw-mode="lessons">
+              ${Icons.layers(16)}<span>Lecciones Guiadas (${totalLessons})</span>
+            </button>
+            <button type="button" role="tab" aria-selected="${isChallenge}" class="al-seg-btn ${isChallenge ? 'is-active' : ''}" data-draw-mode="challenge">
+              ${Icons.check(16)}<span>Retos Creativos (${DRAWING_CHALLENGES.length})</span>
+            </button>
+            <button type="button" role="tab" aria-selected="${activeMode === 'free'}" class="al-seg-btn ${activeMode === 'free' ? 'is-active' : ''}" data-draw-mode="free">
+              ${Icons.palette(16)}<span>Lienzo Libre</span>
+            </button>
+          </div>
+          ${
+            !showRefAbove
+              ? `<button type="button" class="al-btn al-btn-sm" id="al-draw-jump-ref">${Icons.search(14)}<span>Referencias / Calco</span></button>`
+              : ''
+          }
+        </div>
+
+        ${
+          isLessons
+            ? `
+          <section class="al-panel al-drawing-lessons-bar" aria-label="Selector de láminas">
+            <div class="al-drawing-tip-banner">
+              <div>
+                <strong>Lámina ${lessonIndex + 1}/${totalLessons} · ${esc(activeLesson.title)} ${currentBest > 0 ? `(Mejor: ${currentBest}%)` : ''}</strong>
+                <p>${esc(activeLesson.tip)}</p>
+                <div class="al-step-bar" aria-label="Revelado progresivo de guía">
+                  <span class="al-muted" style="font-size:0.76rem">Pasos:</span>
+                  <button type="button" class="al-step-pill ${activeGuideStep === 0 ? 'is-active' : ''}" data-guide-step="0">Completa (${totalGuideSteps})</button>
+                  ${activeLesson.guideSvgPaths
+                    .map(
+                      (_, sIdx) =>
+                        `<button type="button" class="al-step-pill ${activeGuideStep === sIdx + 1 ? 'is-active' : ''}" data-guide-step="${sIdx + 1}">Paso ${sIdx + 1}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+              <div class="al-tool-group">
+                <button type="button" class="al-btn al-btn-sm ${this.lessonsCatalogOpen ? 'is-toggled' : ''}" id="al-draw-lessons-toggle" aria-expanded="${this.lessonsCatalogOpen}">
+                  ${Icons.chevronDown(14)}<span>${this.lessonsCatalogOpen ? 'Ocultar láminas' : `Elegir lámina (${totalLessons})`}</span>
+                </button>
+                <button type="button" class="al-btn al-btn-sm" id="al-draw-next-lesson" data-draw-next-lesson>
+                  ${Icons.skip(15)}<span>Siguiente</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="al-drawing-catalog-body" id="al-draw-lessons-catalog"${this.lessonsCatalogOpen ? '' : ' hidden'}>
+              <div class="al-drawing-blocks" role="group" aria-label="Bloques de aprendizaje">
+                ${DRAWING_BLOCKS.map(
+                  (b) => `
+                  <button type="button" class="al-btn al-btn-sm ${activeBlock === b.id ? 'al-btn-primary' : ''}" data-draw-block="${b.id}">
+                    <span>${esc(b.label)}</span>
+                  </button>`
+                ).join('')}
+              </div>
+
+              <div class="al-drawing-lesson-pills" role="group" aria-label="Láminas del bloque">
+                ${blockLessons
+                  .map((l, idxInBlock) => {
+                    const globalNum = DRAWING_LESSONS.findIndex((item) => item.id === l.id) + 1;
+                    const score = prog.mastery[l.id] ?? 0;
+                    const lDiff = getLessonDifficulty(l, idxInBlock);
+                    return `
+                    <button type="button" class="al-btn al-btn-sm ${l.id === activeLesson.id ? 'is-toggled' : ''}" data-draw-lesson="${l.id}">
+                      <span>${globalNum}. ${esc(l.title)}</span>
+                      ${score > 0 ? `<span class="al-mastery-badge">${score}%</span>` : lDiff === diff ? `<span class="al-mastery-badge is-warn">${difficultyLabel(lDiff)}</span>` : ''}
+                    </button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </section>`
+            : ''
+        }
+
+        ${
+          isChallenge
+            ? `
+          <section class="al-panel al-drawing-lessons-bar" aria-label="Retos creativos guiados">
+            <div class="al-step-bar">
+              ${DRAWING_CHALLENGES.map((ch) => {
+                const done = prog.completedChallenges.includes(ch.id);
+                const cls = ch.id === activeChallenge.id ? 'is-active' : done ? 'is-done' : '';
+                return `<button type="button" class="al-step-pill ${cls}" data-draw-challenge="${ch.id}">${esc(ch.title)} · ${difficultyLabel(ch.difficulty)}${done ? ' · OK' : ''}</button>`;
+              }).join('')}
+            </div>
+            <div class="al-study-card" style="margin-top:10px">
+              <div class="al-didactic-prog-head">
+                <strong>${esc(activeChallenge.title)} (${activeChallenge.durationSec}s)</strong>
+                <span class="al-mastery-badge">${difficultyLabel(activeChallenge.difficulty)}${prog.completedChallenges.includes(activeChallenge.id) ? ' · Completado' : ''}</span>
+              </div>
+              <p class="al-muted" style="margin:0">${esc(activeChallenge.prompt)}</p>
+              <ol class="al-muted" style="margin:4px 0 6px;padding-left:18px;font-size:0.84rem">
+                ${activeChallenge.steps.map((s) => `<li>${esc(s)}</li>`).join('')}
+              </ol>
+              <div class="al-tool-group">
+                <button type="button" class="al-btn al-btn-sm al-btn-primary" id="al-draw-ch-timer">
+                  <span>${this.challengeTimerId ? `Tiempo: ${this.challengeRemainingSec}s (Pausar)` : `Iniciar cronómetro (${activeChallenge.durationSec}s)`}</span>
+                </button>
+                <button type="button" class="al-btn al-btn-sm" id="al-draw-ch-done">
+                  ${Icons.check(14)}<span>Marcar reto completado</span>
+                </button>
+              </div>
+            </div>
+          </section>`
+            : ''
+        }
+
+        ${showRefAbove ? refSectionHtml : ''}
 
         <section class="al-panel al-drawing-workspace">
           <div class="al-drawing-toolbar">
@@ -662,6 +689,8 @@ export class DrawingView {
           </div>
         </section>
 
+        ${!showRefAbove ? refSectionHtml : ''}
+
         ${renderYoutubeJumpCard('drawing')}
       </div>
     `;
@@ -674,6 +703,7 @@ export class DrawingView {
     this.resizeCanvas(this.strokes.length > 0);
     this.redraw();
     this.bindEvents(container);
+    bindCustomControls(container);
     this.bindActiveRefImageEvents(container);
     bindDidacticBar(container, 'drawing', () => this.render(container));
     bindTutorialBanners(container);
@@ -1619,6 +1649,25 @@ export class DrawingView {
       canvas.addEventListener('pointercancel', finishPointer);
     }
 
+    container.querySelector('#al-draw-jump-ref')?.addEventListener('click', () => {
+      this.refPanelOpen = true;
+      this.render(container);
+      container.querySelector('#al-draw-ref-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    container.querySelector('#al-draw-lessons-toggle')?.addEventListener('click', () => {
+      this.lessonsCatalogOpen = !this.lessonsCatalogOpen;
+      const cat = container.querySelector<HTMLElement>('#al-draw-lessons-catalog');
+      const btn = container.querySelector<HTMLButtonElement>('#al-draw-lessons-toggle');
+      if (cat) cat.hidden = !this.lessonsCatalogOpen;
+      if (btn) {
+        btn.classList.toggle('is-toggled', this.lessonsCatalogOpen);
+        btn.setAttribute('aria-expanded', String(this.lessonsCatalogOpen));
+        const span = btn.querySelector('span');
+        if (span) span.textContent = this.lessonsCatalogOpen ? 'Ocultar láminas' : `Elegir lámina (${DRAWING_LESSONS.length})`;
+      }
+    });
+
     // Referencias de Internet / Calco
     container.querySelector('#al-draw-ref-toggle')?.addEventListener('click', () => {
       this.refPanelOpen = !this.refPanelOpen;
@@ -1637,8 +1686,8 @@ export class DrawingView {
       this.refQuery = (e.target as HTMLInputElement).value;
     });
 
-    container.querySelector<HTMLSelectElement>('#al-draw-ref-source')?.addEventListener('change', (e) => {
-      this.refSource = (e.target as HTMLSelectElement).value as DrawingRefSourceFilter;
+    container.querySelector('#al-draw-ref-source')?.addEventListener('change', (e) => {
+      this.refSource = (e.target as HTMLInputElement).value as DrawingRefSourceFilter;
       if (this.refQuery.trim()) {
         void this.runRefSearch(this.refQuery);
       }
