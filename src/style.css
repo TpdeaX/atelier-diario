@@ -613,7 +613,9 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
 
@@ -4858,6 +4860,17 @@ textarea:focus-visible {
 
 .al-home-search-wrap .al-home-search {
   padding-left: 33px;
+}
+
+/* Separación uniforme en ítems de lista de todos los módulos */
+.al-result-item,
+.al-glossary-item,
+.al-drill-item,
+.al-reframe-item,
+.al-okr-ms-item {
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
 }
 
 .al-umbral-chip,

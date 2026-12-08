@@ -515,8 +515,8 @@ export class HomeView {
         <section class="al-pulse-row">
           <div class="al-panel al-habits-card">
             <div class="al-card-head">
-              <h2>Ritmo de hoy (${doneCount}/${HABIT_LABELS.length})</h2>
-              <span class="al-streak-badge">${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span>
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.activity(14)}</span><span>Ritmo de hoy (${doneCount}/${HABIT_LABELS.length})</span></h2>
+              <span class="al-streak-badge al-inline-ico">${Icons.star(13)}<span>${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span></span>
             </div>
             <div class="al-habits-list">${habitChips}</div>
             <div class="al-mini-metrics">
