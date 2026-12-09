@@ -1,5 +1,6 @@
 import { computeDecayingPulseBpm } from '../data/CalmBank';
 import { SingingTimbre } from '../types';
+import { detectPitchYin, pushMedian } from './pitchYin';
 
 export interface PitchReading {
   freqHz: number;
@@ -68,6 +69,9 @@ class VoiceStudioEngine {
   private source: MediaStreamAudioSourceNode | null = null;
   private buf: Float32Array<ArrayBuffer> | null = null;
   private activeVoices = new Map<string, ActiveVoice>();
+  private scheduled = new Set<{ master: GainNode; oscs: OscillatorNode[] }>();
+  private midiWindow: number[] = [];
+  private lastPitchAt = 0;
   private pitchHistory: PitchSamplePoint[] = [];
   private rain: { ctx: AudioContext; gain: GainNode; nodes: AudioScheduledSourceNode[] } | null = null;
   private drone: { ctx: AudioContext; gain: GainNode; nodes: AudioScheduledSourceNode[] } | null = null;
@@ -196,6 +200,13 @@ class VoiceStudioEngine {
       osc.start(t);
       osc.stop(t + dur + 0.04);
     });
+
+    const note = { master, oscs };
+    this.scheduled.add(note);
+    oscs[0].onended = () => {
+      this.scheduled.delete(note);
+      master.disconnect();
+    };
   }
 
   public playMidiNote(
@@ -272,11 +283,24 @@ class VoiceStudioEngine {
     voice.stop();
   }
 
+  /** Corta teclas sostenidas y toda nota programada (guías de calentamiento incluidas). */
   public stopAllNotes(): void {
     for (const voice of this.activeVoices.values()) {
       voice.stop();
     }
     this.activeVoices.clear();
+
+    const now = this.ctx?.currentTime ?? 0;
+    for (const { master, oscs } of this.scheduled) {
+      try {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setTargetAtTime(0, now, 0.008);
+        oscs.forEach((osc) => osc.stop(now + 0.05));
+      } catch {
+        master.disconnect();
+      }
+    }
+    this.scheduled.clear();
   }
 
   public playCalmChime(freq = 396): void {
@@ -484,7 +508,7 @@ class VoiceStudioEngine {
     });
     this.source = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
+    this.analyser.fftSize = 4096;
     this.source.connect(this.analyser);
     this.buf = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
     this.pitchHistory = [];
@@ -525,38 +549,15 @@ class VoiceStudioEngine {
     rms = Math.sqrt(rms / n);
     if (rms < 0.012) return null; // Too quiet
 
-    // Normalized autocorrelation across human singing range (~75 Hz .. 900 Hz)
-    const sr = this.ctx.sampleRate;
-    const minLag = Math.floor(sr / 900);
-    const maxLag = Math.min(Math.floor(n / 2), Math.floor(sr / 75));
+    const hit = detectPitchYin(buf, this.ctx.sampleRate);
+    if (!hit) return null;
 
-    let bestLag = -1;
-    let bestCorr = 0;
-
-    for (let lag = minLag; lag <= maxLag; lag++) {
-      let num = 0;
-      let denA = 0;
-      let denB = 0;
-      for (let i = 0; i < n - lag; i += 2) {
-        const a = buf[i];
-        const b = buf[i + lag];
-        num += a * b;
-        denA += a * a;
-        denB += b * b;
-      }
-      const denom = Math.sqrt(denA * denB);
-      const corr = denom > 0 ? num / denom : 0;
-      if (corr > bestCorr) {
-        bestCorr = corr;
-        bestLag = lag;
-      }
-    }
-
-    if (bestLag <= 0 || bestCorr < 0.72) return null;
-
-    const freq = sr / bestLag;
-    const reading = freqToNote(freq);
-    reading.clarity = bestCorr;
+    const at = performance.now();
+    if (at - this.lastPitchAt > 250) this.midiWindow = [];
+    this.lastPitchAt = at;
+    const midi = pushMedian(this.midiWindow, 69 + 12 * Math.log2(hit.freq / 440));
+    const reading = freqToNote(midiToFreq(midi));
+    reading.clarity = hit.clarity;
 
     const now = performance.now();
     this.pitchHistory.push({ t: now, midiFloat: reading.midiFloat });

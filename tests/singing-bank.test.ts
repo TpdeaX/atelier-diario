@@ -5,8 +5,11 @@ import {
   EAR_INTERVALS,
   EAR_INTERVALS_FULL,
   SINGING_DRILLS,
+  parseYoutubeId,
   SINGING_SONGS,
   VOWEL_DRILLS,
+  YOUTUBE_KARAOKE_TRACKS,
+  youtubeEmbedUrl,
   WARMUP_CHAIN_STEPS,
 } from '../src/data/SingingBank.ts';
 
@@ -119,5 +122,31 @@ describe('SingingBank: intervalos de oido', () => {
     assert.deepEqual(semis, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     const ids = new Set(EAR_INTERVALS_FULL.map((i) => i.id));
     assert.equal(ids.size, 12);
+  });
+});
+
+describe('SingingBank: pistas de karaoke en YouTube', () => {
+  it('solo enlaza videos (IDs de 11 caracteres, sin repetir) y sin letras protegidas en el repositorio', () => {
+    assert.ok(YOUTUBE_KARAOKE_TRACKS.length >= 6);
+    const ids = new Set<string>();
+    for (const t of YOUTUBE_KARAOKE_TRACKS) {
+      assert.match(t.videoId, /^[\w-]{11}$/, t.id);
+      assert.ok(!ids.has(t.videoId), `video repetido: ${t.id}`);
+      ids.add(t.videoId);
+      if (t.externalKaraokeId) assert.match(t.externalKaraokeId, /^[\w-]{11}$/);
+      assert.ok(t.tip.length >= 20 && t.tip.length <= 140, `consejo de ${t.id} debe ser breve`);
+      assert.ok(!EMOJI_RE.test(`${t.title} ${t.artist} ${t.channel} ${t.tip}`));
+    }
+    assert.equal(youtubeEmbedUrl('LSbeEi2ryeQ'), 'https://www.youtube-nocookie.com/embed/LSbeEi2ryeQ?rel=0');
+  });
+
+  it('parseYoutubeId acepta los formatos habituales y rechaza lo demas', () => {
+    assert.equal(parseYoutubeId('https://www.youtube.com/watch?v=LSbeEi2ryeQ'), 'LSbeEi2ryeQ');
+    assert.equal(parseYoutubeId('https://youtu.be/chgUArPg0ZQ'), 'chgUArPg0ZQ');
+    assert.equal(parseYoutubeId('https://www.youtube.com/watch?list=x&v=zPLZ60KyrxU'), 'zPLZ60KyrxU');
+    assert.equal(parseYoutubeId('https://www.youtube.com/shorts/3lVMsQU4roA'), '3lVMsQU4roA');
+    assert.equal(parseYoutubeId('SKbv5fnjZQI'), 'SKbv5fnjZQI');
+    assert.equal(parseYoutubeId('https://example.com/watch?v=LSbeEi2ryeQ'), null);
+    assert.equal(parseYoutubeId('no es un enlace'), null);
   });
 });

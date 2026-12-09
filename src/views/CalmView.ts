@@ -1,7 +1,7 @@
 import { voiceStudio } from '../audio/VoiceStudio';
 import {
   BREATH_PATTERNS,
-  breathStateAt,
+  breathSession,
   GROUNDING_GROUPS,
   PANIC_TRUTH_CARDS,
   PMR_STEPS,
@@ -98,7 +98,7 @@ export class CalmView {
   private breathStartMs = 0;
   private breathPhaseIdx = -1;
   private breathCycles = 0;
-  private breathRecordedThisRun = false;
+  private breathDone = false;
   private breathTimer = 0;
   private vibrateOn = false;
   private preferredSound: 'off' | CalmSoundKind = 'off';
@@ -193,12 +193,12 @@ export class CalmView {
         this.sosPattern = savedPat;
       }
       this.breathCycles = 0;
-      this.breathRecordedThisRun = false;
+      this.breathDone = false;
       this.audioNote = '';
     }
     if (this.container) {
       this.render(this.container);
-      if (!this.breathingRunning) this.startBreathing();
+      if (!this.breathingRunning && !this.breathDone) this.startBreathing();
     }
   }
 
@@ -309,6 +309,9 @@ export class CalmView {
               }
               <span class="al-mono-pill">Ciclos: <strong id="al-sos-cycles">${this.breathCycles}</strong> / ${targetCycles}</span>
             </div>
+            <p class="al-sos-complete" id="al-sos-complete" role="status" ${this.breathDone ? '' : 'hidden'}>
+              ${Icons.check(16)}<span>Meta completada. Quédate un momento así y nota cómo está tu cuerpo ahora.</span>
+            </p>
           </section>
 
           <section class="al-sos-block" aria-label="Sonido calmante">
@@ -815,10 +818,20 @@ export class CalmView {
     this.breathStartMs = performance.now();
     this.breathPhaseIdx = -1;
     this.breathCycles = 0;
-    this.breathRecordedThisRun = false;
+    this.breathDone = false;
     this.breathTimer = window.setInterval(() => this.tickBreathing(), 100);
+    this.syncBreathDone();
     this.tickBreathing();
     this.syncBreathButton();
+  }
+
+  private syncBreathDone(): void {
+    const root = this.container;
+    if (!root) return;
+    const note = root.querySelector<HTMLElement>('#al-sos-complete');
+    if (note) note.hidden = !this.breathDone;
+    const cycEl = root.querySelector('#al-sos-cycles');
+    if (cycEl) cycEl.textContent = String(this.breathCycles);
   }
 
   private stopBreathing(): void {
@@ -830,9 +843,22 @@ export class CalmView {
   private tickBreathing(): void {
     if (!this.breathingRunning) return;
     const pat = BREATH_PATTERNS[this.sosPattern];
-    const state = breathStateAt(pat, (performance.now() - this.breathStartMs) / 1000);
+    const state = breathSession(pat, (performance.now() - this.breathStartMs) / 1000, this.getTargetCycles());
     const root = this.container;
     if (!root) return;
+    if (state.done) {
+      this.stopBreathing();
+      this.breathDone = true;
+      this.breathCycles = state.cycles;
+      lifeStore.recordCalmSession();
+      const phaseDone = root.querySelector('#al-sos-phase');
+      if (phaseDone) phaseDone.textContent = 'Listo';
+      const secDone = root.querySelector('#al-sos-sec');
+      if (secDone) secDone.textContent = '';
+      this.syncBreathDone();
+      this.syncBreathButton();
+      return;
+    }
     const orb = root.querySelector<HTMLElement>('#al-sos-orb');
     const secEl = root.querySelector<HTMLElement>('#al-sos-sec');
     const phaseEl = root.querySelector<HTMLElement>('#al-sos-phase');
@@ -860,11 +886,6 @@ export class CalmView {
     if (state.cycles !== this.breathCycles) {
       this.breathCycles = state.cycles;
       if (cycEl) cycEl.textContent = String(state.cycles);
-      const target = this.getTargetCycles();
-      if (state.cycles >= target && !this.breathRecordedThisRun) {
-        this.breathRecordedThisRun = true;
-        lifeStore.recordCalmSession();
-      }
     }
   }
 
@@ -1024,7 +1045,9 @@ export class CalmView {
     if (!btn) return;
     btn.innerHTML = this.breathingRunning
       ? `${Icons.pause(16)}<span>Pausar respiración</span>`
-      : `${Icons.play(16)}<span>Retomar respiración</span>`;
+      : this.breathDone
+        ? `${Icons.refresh(16)}<span>Repetir respiración</span>`
+        : `${Icons.play(16)}<span>Retomar respiración</span>`;
   }
 
   private syncSounds(): void {

@@ -86,6 +86,7 @@ export const BODY_ZONES: BodyZoneMeta[] = [
 
 export type PosturePoseAnim =
   | 'eye_focus'
+  | 'palming'
   | 'chin_tuck'
   | 'neck_tilt'
   | 'shoulder_roll'
@@ -140,7 +141,7 @@ export const POSTURE_PRO_ROUTINES: PostureProRoutine[] = [
         instruction: 'Frota tus palmas y colócalas ahuecadas sobre ojos cerrados manteniendo cabeza alineada.',
         breathCue: 'Inhala 4s · Exhala largo 6s soltando mandíbula',
         durationSec: 20,
-        anim: 'chin_tuck',
+        anim: 'palming',
       },
     ],
   },
@@ -598,6 +599,19 @@ export function renderPosturePoseSvg(anim: PosturePoseAnim): string {
         <line x1="118" y1="70" x2="154" y2="70" stroke="var(--accent-primary)" stroke-width="2" stroke-dasharray="4 4"/>
         <circle class="al-pose-pulse" cx="160" cy="70" r="8" fill="none" stroke="var(--accent-primary)" stroke-width="2.5"/>
         <text x="90" y="126" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Enfoque lejano 6 m</text>
+      </svg>`;
+    case 'palming':
+      // Cabeza de frente con los ojos cerrados y dos palmas ahuecadas encima; el halo cálido late despacio.
+      return `<svg ${baseStyle}>
+        <circle cx="90" cy="62" r="34" fill="none" stroke="currentColor" stroke-width="3"/>
+        <path d="M76 100 Q90 112 104 100" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+        <path d="M72 60 Q78 64 84 60 M96 60 Q102 64 108 60" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+        <g class="al-pose-palm">
+          <path d="M60 46 Q66 38 86 44 Q88 62 82 76 Q66 78 58 68 Q54 56 60 46 Z" fill="none" stroke="var(--accent-calm)" stroke-width="3.5" stroke-linejoin="round"/>
+          <path d="M120 46 Q114 38 94 44 Q92 62 98 76 Q114 78 122 68 Q126 56 120 46 Z" fill="none" stroke="var(--accent-calm)" stroke-width="3.5" stroke-linejoin="round"/>
+        </g>
+        <circle class="al-pose-pulse" cx="90" cy="60" r="22" fill="none" stroke="var(--accent-primary)" stroke-width="2" stroke-dasharray="3 4"/>
+        <text x="90" y="132" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Palmas tibias sobre ojos cerrados</text>
       </svg>`;
     case 'chin_tuck':
       return `<svg ${baseStyle}>

@@ -8,11 +8,62 @@ export interface OratoryPrompt {
   durationSec: number;
 }
 
+export type DictionGuide = 'pencil' | 'breath' | 'projection';
+
 export interface DictionDrill {
   id: string;
   title: string;
   steps: string[];
   sampleText: string;
+  /** Dibujo animado que acompaña a la rutina; solo las que lo necesitan lo llevan. */
+  guide?: DictionGuide;
+}
+
+export const DICTION_GUIDE_CAPTIONS: Record<DictionGuide, string> = {
+  pencil: 'Sostén un lápiz horizontal entre los dientes, sin apretar, y lee en voz alta; al quitarlo, tus labios y tu lengua articulan con más precisión.',
+  breath: 'El círculo se abre al inhalar por la nariz y se cierra despacio al exhalar: el aire largo sostiene la frase completa.',
+  projection: 'La voz sale hacia adelante desde el abdomen, no desde la garganta: las ondas se alejan sin que tengas que subir el volumen a la fuerza.',
+};
+
+/** Guía SVG animada (estilos `al-dg-*` en upgrades-modules.css; sin imágenes externas). */
+export function renderDictionGuideSvg(kind: DictionGuide): string {
+  const head = 'class="al-dg-svg" viewBox="0 0 180 140" role="img"';
+  if (kind === 'pencil') {
+    return `<svg ${head} aria-label="Rostro de perfil con un lápiz horizontal entre los dientes y tres velocidades de lectura">
+      <circle cx="52" cy="62" r="30" fill="none" stroke="currentColor" stroke-width="3"/>
+      <path d="M52 40 q-10 8 -4 20 q-4 6 2 10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>
+      <rect class="al-dg-pencil" x="40" y="76" width="74" height="6" rx="3" fill="var(--accent-primary)"/>
+      <polygon points="114,76 126,79 114,82" fill="currentColor"/>
+      <g class="al-dg-speeds" fill="var(--accent-calm)">
+        <circle class="al-dg-dot al-dg-d1" cx="104" cy="38" r="6"/>
+        <circle class="al-dg-dot al-dg-d2" cx="126" cy="38" r="6"/>
+        <circle class="al-dg-dot al-dg-d3" cx="148" cy="38" r="6"/>
+      </g>
+      <text x="104" y="56" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.75">Lento</text>
+      <text x="126" y="56" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.75">Natural</text>
+      <text x="148" y="56" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.75">Rápido</text>
+      <text x="90" y="128" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Exagera cada consonante</text>
+    </svg>`;
+  }
+  if (kind === 'breath') {
+    return `<svg ${head} aria-label="Círculo que se abre al inhalar y se cierra despacio al exhalar">
+      <circle cx="90" cy="62" r="46" fill="none" stroke="var(--border-strong)" stroke-width="2" stroke-dasharray="4 4"/>
+      <circle class="al-dg-breath" cx="90" cy="62" r="34" fill="var(--accent-calm)" opacity="0.28"/>
+      <circle cx="90" cy="62" r="6" fill="var(--accent-primary)"/>
+      <text x="90" y="124" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Inhala 3 s · Exhala largo</text>
+    </svg>`;
+  }
+  return `<svg ${head} aria-label="Cabeza de perfil con ondas de voz que se alejan hacia adelante">
+    <circle cx="48" cy="60" r="28" fill="none" stroke="currentColor" stroke-width="3"/>
+    <path d="M48 88 L48 118" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+    <path d="M30 100 Q48 90 66 100" fill="none" stroke="var(--accent-primary)" stroke-width="2.5" stroke-linecap="round"/>
+    <g fill="none" stroke="var(--accent-calm)" stroke-width="3" stroke-linecap="round">
+      <path class="al-dg-wave al-dg-w1" d="M86 46 Q96 60 86 74"/>
+      <path class="al-dg-wave al-dg-w2" d="M104 38 Q120 60 104 82"/>
+      <path class="al-dg-wave al-dg-w3" d="M122 30 Q146 60 122 90"/>
+    </g>
+    <text x="90" y="134" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Voz hacia adelante, garganta libre</text>
+  </svg>`;
 }
 
 export const ORATORY_PROMPTS: OratoryPrompt[] = [
@@ -183,6 +234,7 @@ export const DICTION_DRILLS: DictionDrill[] = [
     ],
     sampleText:
       'La claridad al comunicar multiplica el valor de cualquier idea técnica; articular con calma proyecta seguridad y criterio.',
+    guide: 'pencil',
   },
   {
     id: 'dd-tono',
@@ -194,6 +246,7 @@ export const DICTION_DRILLS: DictionDrill[] = [
     ],
     sampleText:
       'Primero definimos el problema real, luego medimos las opciones y finalmente ejecutamos la solución más simple que funcione.',
+    guide: 'breath',
   },
   {
     id: 'dd-muletillas',
@@ -249,6 +302,7 @@ export const DICTION_DRILLS: DictionDrill[] = [
     ],
     sampleText:
       'El equipo acordó publicar la versión estable este viernes tras verificar seguridad, rendimiento y copias de respaldo.',
+    guide: 'projection',
   },
   {
     id: 'dd-consonantes-finales',
@@ -315,6 +369,7 @@ export const DICTION_DRILLS: DictionDrill[] = [
     ],
     sampleText:
       'Cuando organizamos nuestras ideas en bloques claros y respiramos antes de cada cambio de tema, nuestra voz transmite serenidad y dominio.',
+    guide: 'breath',
   },
 ];
 

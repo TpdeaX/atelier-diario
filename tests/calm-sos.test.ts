@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   BREATH_PATTERNS,
+  breathSession,
   breathStateAt,
   computeDecayingPulseBpm,
   GROUNDING_GROUPS,
@@ -104,5 +105,28 @@ describe('CalmBank: pulso descendente y tarjetas', () => {
       seen.add(norm);
     }
     assert.match(SOS_REASSURANCE, /Estás a salvo/);
+  });
+});
+
+describe('CalmBank: sesion respiratoria con meta (fin automatico)', () => {
+  it('termina solo al completar la meta y los ciclos nunca pasan de 6/6', () => {
+    const p = BREATH_PATTERNS.exhale36; // ciclo de 9 s
+    const antes = breathSession(p, 53.8, 6);
+    assert.equal(antes.done, false);
+    assert.equal(antes.cycles, 5);
+    const justo = breathSession(p, 54, 6);
+    assert.equal(justo.done, true);
+    assert.equal(justo.cycles, 6);
+    const tarde = breathSession(p, 500, 6);
+    assert.equal(tarde.done, true);
+    assert.equal(tarde.cycles, 6, 'el contador no sigue subiendo tras la meta');
+  });
+
+  it('respeta las metas por dificultad 3, 4 y 6', () => {
+    const p = BREATH_PATTERNS.coherence; // 11 s por ciclo
+    for (const goal of [3, 4, 6]) {
+      assert.equal(breathSession(p, goal * 11 - 0.1, goal).done, false, `meta ${goal}`);
+      assert.equal(breathSession(p, goal * 11, goal).done, true, `meta ${goal}`);
+    }
   });
 });

@@ -78,6 +78,30 @@ export function normalizeSupabaseUrl(input: string): string {
   return raw;
 }
 
+export const CLOUD_OFFLINE_MESSAGE =
+  'Modo local activo · No se pudo conectar con Supabase (tu proyecto puede estar pausado o sin conexión). Tus datos siguen guardados en este dispositivo.';
+
+/** Nunca muestra el error crudo de JavaScript o de Postgres. */
+export function classifyCloudError(err: unknown): string {
+  const msg = String((err as { message?: unknown } | null)?.message ?? err ?? '');
+  if (/schema cache|does not exist|relation .+ not exist/i.test(msg)) {
+    return 'Faltan las tablas en Supabase: copia el SQL desde la pestaña SQL, pégalo en SQL Editor y pulsa Run.';
+  }
+  if (/invalid api key|jwt|apikey|unauthorized|\b401\b/i.test(msg)) {
+    return 'Supabase no aceptó la llave pública. Revísala en Conexión; tus datos siguen en este dispositivo.';
+  }
+  if (/row-level security|permission denied|\b403\b/i.test(msg)) {
+    return 'Supabase negó el permiso. Vuelve a ejecutar el SQL de la pestaña SQL; tus datos siguen en este dispositivo.';
+  }
+  return CLOUD_OFFLINE_MESSAGE;
+}
+
+/** Un proyecto pausado puede dejar la petición colgada: se corta con plazo. */
+function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const ms = String(input).includes('/storage/') ? 90000 : 12000;
+  return fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(ms) });
+}
+
 interface RemoteDocRow {
   space_code: string;
   id: string;
@@ -88,6 +112,21 @@ interface RemoteDocRow {
   pages: NotebookDoc['pages'];
   pdf_storage_path: string | null;
   updated_at: number;
+}
+
+function rowToDoc(r: RemoteDocRow): NotebookDoc {
+  const { _rot, ...pages } = (r.pages ?? {}) as NotebookDoc['pages'] & { _rot?: Record<number, number> };
+  return {
+    id: r.id,
+    title: r.title,
+    kind: r.kind,
+    paper: r.paper,
+    pageCount: r.page_count,
+    pages,
+    ...(_rot ? { pageRotations: _rot } : {}),
+    pdfStoragePath: r.pdf_storage_path ?? undefined,
+    updatedAt: Number(r.updated_at) || Date.now(),
+  };
 }
 
 export interface RemoteScopeRow<T = unknown> {
@@ -220,7 +259,20 @@ class CloudSyncService {
 
   private initClient(): void {
     if (!this.isConfigured()) return;
-    this.client = createClient(this.config.supabaseUrl, this.config.supabaseAnonKey);
+    try {
+      this.client = createClient(this.config.supabaseUrl, this.config.supabaseAnonKey, {
+        global: { fetch: fetchWithTimeout },
+      });
+    } catch (err) {
+      this.client = null;
+      this.lastSyncError = classifyCloudError(err);
+    }
+  }
+
+  private fail(err: unknown): string {
+    this.lastSyncError = classifyCloudError(err);
+    this.emitStatus();
+    return this.lastSyncError;
   }
 
   private ensureClient(): SupabaseClient | null {
@@ -241,16 +293,7 @@ class CloudSyncService {
       .eq('space_code', this.config.spaceCode)
       .limit(1);
     if (docErr) {
-      if (/failed to fetch/i.test(docErr.message)) {
-        return {
-          ok: false,
-          message: `No se pudo contactar ${this.config.supabaseUrl}. Usa la URL de API (https://TU-ID.supabase.co), no la del panel.`,
-        };
-      }
-      if (/atelier_documents|schema cache|does not exist/i.test(docErr.message)) {
-        return { ok: false, message: 'Falta ejecutar el SQL de Supabase: pulsa «Copiar SQL completo», pégalo en SQL Editor y pulsa Run.' };
-      }
-      return { ok: false, message: `Error de tabla o permisos: ${docErr.message}` };
+      return { ok: false, message: this.fail(docErr) };
     }
 
     const { error: ecoErr } = await client
@@ -259,14 +302,11 @@ class CloudSyncService {
       .eq('space_code', this.config.spaceCode)
       .limit(1);
     if (ecoErr) {
-      if (/ecosystem_state|schema cache|does not exist/i.test(ecoErr.message)) {
-        return {
-          ok: false,
-          missingEcoTable: true,
-          message: 'Falta la tabla ecosystem_state: copia el nuevo SQL completo, pégalo en Supabase SQL Editor y pulsa Run.',
-        };
-      }
-      return { ok: false, message: `Error en ecosystem_state: ${ecoErr.message}` };
+      return {
+        ok: false,
+        missingEcoTable: /ecosystem_state|schema cache|does not exist/i.test(ecoErr.message),
+        message: this.fail(ecoErr),
+      };
     }
 
     this.lastSyncError = '';
@@ -287,8 +327,7 @@ class CloudSyncService {
       .eq('scope', scope)
       .maybeSingle();
     if (error) {
-      this.lastSyncError = error.message;
-      this.emitStatus();
+      this.fail(error);
       return null;
     }
     if (!data) return null;
@@ -309,10 +348,7 @@ class CloudSyncService {
       .select('scope, payload, updated_at')
       .eq('space_code', this.config.spaceCode);
     if (error || !data) {
-      if (error) {
-        this.lastSyncError = error.message;
-        this.emitStatus();
-      }
+      if (error) this.fail(error);
       return {};
     }
     const out: Partial<Record<EcosystemScope, { payload: unknown; updatedAt: number }>> = {};
@@ -341,8 +377,7 @@ class CloudSyncService {
       { onConflict: 'space_code,scope' }
     );
     if (error) {
-      this.lastSyncError = error.message;
-      this.emitStatus();
+      this.fail(error);
       return false;
     }
     this.lastSyncAt = Date.now();
@@ -395,19 +430,13 @@ class CloudSyncService {
       .from('atelier_documents')
       .select('*')
       .eq('space_code', this.config.spaceCode);
-    if (error || !data) return [];
+    if (error || !data) {
+      if (error) this.fail(error);
+      return [];
+    }
     this.lastSyncAt = Date.now();
     this.emitStatus();
-    return (data as RemoteDocRow[]).map((r) => ({
-      id: r.id,
-      title: r.title,
-      kind: r.kind,
-      paper: r.paper,
-      pageCount: r.page_count,
-      pages: r.pages ?? {},
-      pdfStoragePath: r.pdf_storage_path ?? undefined,
-      updatedAt: Number(r.updated_at) || Date.now(),
-    }));
+    return (data as RemoteDocRow[]).map(rowToDoc);
   }
 
   public async pushNotebook(doc: NotebookDoc): Promise<boolean> {
@@ -420,18 +449,22 @@ class CloudSyncService {
       kind: doc.kind,
       paper: doc.paper,
       page_count: doc.pageCount,
-      pages: doc.pages,
+      // Los giros viajan dentro de `pages` para no exigir una columna nueva en Supabase.
+      pages: doc.pageRotations ? ({ ...doc.pages, _rot: doc.pageRotations } as NotebookDoc['pages']) : doc.pages,
       pdf_storage_path: doc.pdfStoragePath ?? null,
       updated_at: doc.updatedAt,
     };
     const { error } = await client
       .from('atelier_documents')
       .upsert(row, { onConflict: 'space_code,id' });
-    if (!error) {
-      this.lastSyncAt = Date.now();
-      this.emitStatus();
+    if (error) {
+      this.fail(error);
+      return false;
     }
-    return !error;
+    this.lastSyncAt = Date.now();
+    this.lastSyncError = '';
+    this.emitStatus();
+    return true;
   }
 
   public async deleteRemoteNotebook(id: string): Promise<void> {
@@ -490,16 +523,7 @@ class CloudSyncService {
           }
           const r = payload.new as RemoteDocRow;
           if (!r?.id) return;
-          onRemoteUpsert({
-            id: r.id,
-            title: r.title,
-            kind: r.kind,
-            paper: r.paper,
-            pageCount: r.page_count,
-            pages: r.pages ?? {},
-            pdfStoragePath: r.pdf_storage_path ?? undefined,
-            updatedAt: Number(r.updated_at) || Date.now(),
-          });
+          onRemoteUpsert(rowToDoc(r));
         }
       )
       .subscribe();

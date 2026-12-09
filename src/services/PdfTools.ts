@@ -1,14 +1,22 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { BoardElement, NotebookDoc } from '../types';
+import {
+  BOARD_LOGICAL_H,
+  BOARD_LOGICAL_W,
+  LINE_HEIGHT,
+  makeBoardToPage,
+  nextRotation,
+  textWrapWidth,
+  wrapCanvasLines,
+} from './BoardGeometry';
+
+export { BOARD_LOGICAL_H, BOARD_LOGICAL_W };
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export type PdfJsDoc = pdfjsLib.PDFDocumentProxy;
-
-export const BOARD_LOGICAL_W = 1000;
-export const BOARD_LOGICAL_H = 1350;
 
 export async function openPdfBytes(bytes: ArrayBuffer): Promise<PdfJsDoc> {
   const copy = bytes.slice(0);
@@ -16,33 +24,53 @@ export async function openPdfBytes(bytes: ArrayBuffer): Promise<PdfJsDoc> {
   return task.promise;
 }
 
+const renderJobs = new WeakMap<HTMLCanvasElement, { token: number; task?: { cancel(): void } }>();
+
+/**
+ * Pinta en un lienzo aparte y copia al final. Dos render() simultáneos sobre el mismo lienzo
+ * dejan la página invertida; con el token, el render viejo se cancela y devuelve false.
+ */
 export async function renderPdfPageToCanvas(
   pdfDoc: PdfJsDoc,
   pageNumber: number,
   canvas: HTMLCanvasElement,
   displayW: number,
-  displayH: number
-): Promise<void> {
+  displayH: number,
+  rotation = 0
+): Promise<boolean> {
+  const job = renderJobs.get(canvas) ?? { token: 0 };
+  renderJobs.set(canvas, job);
+  const token = ++job.token;
+  job.task?.cancel();
+
   const page = await pdfDoc.getPage(Math.max(1, Math.min(pdfDoc.numPages, pageNumber)));
+  if (token !== job.token) return false;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const viewport1 = page.getViewport({ scale: 1 });
-  const scale = Math.min((displayW * dpr) / viewport1.width, (displayH * dpr) / viewport1.height);
-  const viewport = page.getViewport({ scale });
+  const turn = nextRotation(page.rotate, rotation);
+  const base = page.getViewport({ scale: 1, rotation: turn });
+  const scale = Math.min((displayW * dpr) / base.width, (displayH * dpr) / base.height);
+  const viewport = page.getViewport({ scale, rotation: turn });
+
+  const off = document.createElement('canvas');
+  off.width = Math.floor(viewport.width);
+  off.height = Math.floor(viewport.height);
+  const task = page.render({ canvas: off, viewport });
+  job.task = task;
+  try {
+    await task.promise;
+  } catch (err) {
+    if (token !== job.token) return false;
+    throw err;
+  }
+  if (token !== job.token) return false;
 
   canvas.width = Math.floor(displayW * dpr);
   canvas.height = Math.floor(displayH * dpr);
-
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const offsetX = Math.floor((canvas.width - viewport.width) / 2);
-  const offsetY = Math.floor((canvas.height - viewport.height) / 2);
-
-  ctx.save();
-  ctx.translate(offsetX, offsetY);
-  await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-  ctx.restore();
+  ctx.drawImage(off, Math.floor((canvas.width - off.width) / 2), Math.floor((canvas.height - off.height) / 2));
+  return true;
 }
 
 function hexToRgb(hex: string) {
@@ -51,10 +79,6 @@ function hexToRgb(hex: string) {
   const g = parseInt(clean.slice(2, 4), 16) || 33;
   const b = parseInt(clean.slice(4, 6), 16) || 27;
   return rgb(r / 255, g / 255, b / 255);
-}
-
-function winAnsiSafe(str: string): string {
-  return str.replace(/[^\x20-\xFF]/g, '?');
 }
 
 export async function exportAnnotatedPdf(
@@ -98,80 +122,56 @@ export async function exportAnnotatedPdf(
       }
     }
 
-    const sx = width / BOARD_LOGICAL_W;
-    const sy = height / BOARD_LOGICAL_H;
+    // El giro del usuario se suma al que ya traiga la página y se guarda en el PDF.
+    const turn = nextRotation(page.getRotation().angle, doc.pageRotations?.[pageNum] ?? 0);
+    if (baseBytes) page.setRotation(degrees(turn));
+    const map = makeBoardToPage(width, height, turn, Boolean(baseBytes));
+    const scale = map.scale;
 
     for (const el of elements) {
       const col = hexToRgb(el.color);
+      const line = (a: { x: number; y: number }, b: { x: number; y: number }, thickness: number, opacity = 1) =>
+        page.drawLine({ start: a, end: b, thickness, color: col, opacity });
       if (el.type === 'stroke') {
-        const pts = el.points;
-        const thick = Math.max(1, el.width * sx);
-        for (let i = 1; i < pts.length; i++) {
-          page.drawLine({
-            start: { x: pts[i - 1][0] * sx, y: height - pts[i - 1][1] * sy },
-            end: { x: pts[i][0] * sx, y: height - pts[i][1] * sy },
-            thickness: thick,
-            color: col,
-            opacity: el.alpha,
+        const thick = Math.max(1, el.width * scale);
+        for (let i = 1; i < el.points.length; i++) {
+          line(map.point(...el.points[i - 1]), map.point(...el.points[i]), thick, el.alpha);
+        }
+      } else if (el.type === 'rect' || el.type === 'circle') {
+        const a = map.point(el.x1, el.y1);
+        const b = map.point(el.x2, el.y2);
+        const w = Math.abs(b.x - a.x);
+        const h = Math.abs(b.y - a.y);
+        const borderWidth = Math.max(1, el.width * scale);
+        if (el.type === 'rect') {
+          page.drawRectangle({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: w, height: h, borderColor: col, borderWidth });
+        } else {
+          page.drawEllipse({
+            x: (a.x + b.x) / 2,
+            y: (a.y + b.y) / 2,
+            xScale: Math.max(2, w / 2),
+            yScale: Math.max(2, h / 2),
+            borderColor: col,
+            borderWidth,
           });
         }
-      } else if (el.type === 'rect') {
-        const rx = Math.min(el.x1, el.x2) * sx;
-        const ryTop = Math.min(el.y1, el.y2) * sy;
-        const rw = Math.abs(el.x2 - el.x1) * sx;
-        const rh = Math.abs(el.y2 - el.y1) * sy;
-        page.drawRectangle({
-          x: rx,
-          y: height - ryTop - rh,
-          width: rw,
-          height: rh,
-          borderColor: col,
-          borderWidth: Math.max(1, el.width * sx),
-        });
-      } else if (el.type === 'circle') {
-        const cx = ((el.x1 + el.x2) / 2) * sx;
-        const cy = height - ((el.y1 + el.y2) / 2) * sy;
-        const rx = Math.max(2, (Math.abs(el.x2 - el.x1) / 2) * sx);
-        const ry = Math.max(2, (Math.abs(el.y2 - el.y1) / 2) * sy);
-        page.drawEllipse({
-          x: cx,
-          y: cy,
-          xScale: rx,
-          yScale: ry,
-          borderColor: col,
-          borderWidth: Math.max(1, el.width * sx),
-        });
       } else if (el.type === 'arrow') {
-        const x1 = el.x1 * sx;
-        const y1 = height - el.y1 * sy;
-        const x2 = el.x2 * sx;
-        const y2 = height - el.y2 * sy;
-        const thick = Math.max(1, el.width * sx);
-        page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: thick, color: col });
-        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const a = map.point(el.x1, el.y1);
+        const b = map.point(el.x2, el.y2);
+        const thick = Math.max(1, el.width * scale);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
         const head = 12;
-        page.drawLine({
-          start: { x: x2, y: y2 },
-          end: { x: x2 - head * Math.cos(ang - 0.45), y: y2 - head * Math.sin(ang - 0.45) },
-          thickness: thick,
-          color: col,
-        });
-        page.drawLine({
-          start: { x: x2, y: y2 },
-          end: { x: x2 - head * Math.cos(ang + 0.45), y: y2 - head * Math.sin(ang + 0.45) },
-          thickness: thick,
-          color: col,
-        });
+        line(a, b, thick);
+        line(b, { x: b.x - head * Math.cos(ang - 0.45), y: b.y - head * Math.sin(ang - 0.45) }, thick);
+        line(b, { x: b.x - head * Math.cos(ang + 0.45), y: b.y - head * Math.sin(ang + 0.45) }, thick);
       } else if (el.type === 'text') {
-        const tx = el.x * sx;
-        const ty = height - el.y * sy;
-        const sz = Math.max(9, el.fontSize * sx);
-        page.drawText(winAnsiSafe(el.text), {
-          x: tx,
-          y: ty,
-          size: sz,
-          font,
-          color: col,
+        const size = el.fontSize * scale;
+        const clean = el.text.split('\n').map(toWinAnsi).join('\n');
+        const lines = wrapCanvasLines(clean, textWrapWidth(el) * scale, (t) => font.widthOfTextAtSize(t, size));
+        lines.forEach((text, i) => {
+          if (!text) return;
+          const at = map.point(el.x, el.y + el.fontSize * (0.85 + i * LINE_HEIGHT));
+          page.drawText(text, { ...at, size, font, color: col, rotate: degrees(turn) });
         });
       }
     }

@@ -79,6 +79,7 @@ export interface SavedCanvasStroke {
   size: number;
   opacity: number;
   eraser: boolean;
+  tool?: 'pencil' | 'ruler' | 'shader' | 'eraser';
   points: [number, number, number][];
 }
 
@@ -264,7 +265,7 @@ export interface LearningProgress {
     mastery: Record<string, number>;
     completedLessons: string[];
     completedChallenges: string[];
-    activeTool: 'pencil' | 'ruler' | 'eraser';
+    activeTool: 'pencil' | 'ruler' | 'shader' | 'eraser';
     guideStep: number;
     refOpacity: number;
     refHighContrast: boolean;
@@ -276,7 +277,7 @@ export interface LearningProgress {
     savedDrafts: Record<string, SavedCanvasStroke[]>;
   };
   typing: {
-    pcExtraMode: 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'adaptativo';
+    pcExtraMode: 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
     mobileExtraMode: 'agile' | 'orthowords' | 'sprint30' | 'precision' | 'frases';
     keyErrors: Record<string, number>;
     completedIds: string[];
@@ -387,6 +388,10 @@ export interface LearningProgress {
     assessmentAnswers: Record<string, number>;
     plan21DoneDays: number[];
     nutritionChecksByDay: Record<string, Record<string, boolean>>;
+    /** Sensibilidad del monitor de postura por cámara. */
+    postureTolerance: 'strict' | 'normal' | 'inclined_tall';
+    /** Última fecha (AAAA-MM-DD) en que se completó cada rutina; permite mostrar «Completada hoy». */
+    routineDoneOn: Record<string, string>;
   };
   compass: {
     activeTab: 'diario' | 'metas' | 'antihabitos';
@@ -455,7 +460,7 @@ export type SingingTimbre = 'piano' | 'organ' | 'soft';
 
 export type DeviceProfile = 'auto' | 'pc' | 'mobile';
 
-export type BoardTool = 'pen' | 'highlighter' | 'rect' | 'circle' | 'arrow' | 'text' | 'eraser';
+export type BoardTool = 'pen' | 'highlighter' | 'rect' | 'circle' | 'arrow' | 'text' | 'eraser' | 'select';
 
 export type PaperStyle = 'dotted' | 'grid' | 'lined' | 'blank' | 'pdf';
 
@@ -673,7 +678,12 @@ export interface VocabPair {
   difficulty?: DifficultyLevel;
 }
 
-export interface BoardStrokeElement {
+export interface BoardElementFlags {
+  isTemplate?: boolean;
+  locked?: boolean;
+}
+
+export interface BoardStrokeElement extends BoardElementFlags {
   id: string;
   type: 'stroke';
   tool: 'pen' | 'highlighter';
@@ -683,7 +693,7 @@ export interface BoardStrokeElement {
   alpha: number;
 }
 
-export interface BoardShapeElement {
+export interface BoardShapeElement extends BoardElementFlags {
   id: string;
   type: 'rect' | 'circle' | 'arrow';
   x1: number;
@@ -694,7 +704,7 @@ export interface BoardShapeElement {
   width: number;
 }
 
-export interface BoardTextElement {
+export interface BoardTextElement extends BoardElementFlags {
   id: string;
   type: 'text';
   x: number;
@@ -702,6 +712,8 @@ export interface BoardTextElement {
   text: string;
   color: string;
   fontSize: number;
+  /** Ancho máximo en unidades lógicas del tablero; el texto salta de línea al alcanzarlo. */
+  maxWidth?: number;
 }
 
 export type BoardElement = BoardStrokeElement | BoardShapeElement | BoardTextElement;
@@ -714,6 +726,8 @@ export interface NotebookDoc {
   pageCount: number;
   pages: Record<number, BoardElement[]>;
   pdfStoragePath?: string;
+  /** Giro extra por página PDF: 90, 180 o 270. */
+  pageRotations?: Record<number, number>;
   updatedAt: number;
 }
 
@@ -728,7 +742,8 @@ export type EcosystemScope =
   | 'directory_config'
   | 'atelier_profile'
   | 'unumbral_backup'
-  | 'arena_profile';
+  | 'arena_profile'
+  | 'shared_recent';
 
 export type DirectoryCategory = 'atelier' | 'universidad' | 'entrenamiento' | 'personal';
 

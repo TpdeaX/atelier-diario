@@ -6,7 +6,8 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, FinanceTransaction } from '../types';
-import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
+import { askDialog, bindCustomControls, renderCustomSelect, showToast } from '../ui/CustomControls';
+import { bindPagination, clampPage, renderPagination, totalPages } from '../ui/Pagination';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -68,12 +69,63 @@ function esc(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const TX_PAGE_SIZE = 8;
+
+/** Muestra céntimos solo cuando existen (S/ 14.50), para no esconder lo que el usuario escribió. */
 function fmtMoney(currency: string, val: number): string {
-  return `${currency} ${Math.round(val).toLocaleString('es-PE')}`;
+  const n = Math.round(val * 100) / 100;
+  return `${currency} ${n.toLocaleString('es-PE', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
 export class FinanceView {
   private quizPicked: number | null = null;
+  private txPage = 1;
+  private alertsOpen = false;
+
+  private computeBudgetAlerts(): { level: 'warn' | 'ok'; title: string; detail: string }[] {
+    const txs = lifeStore.get().progress.finance.transactions;
+    const sum = (kind: FinanceTransaction['kind']) =>
+      txs.filter((t) => t.kind === kind).reduce((a, b) => a + b.amount, 0);
+    const income = sum('income');
+    const need = sum('need');
+    const want = sum('want');
+    const saving = sum('saving');
+    const base = Math.max(1, income || need + want + saving);
+    if (txs.length === 0) return [];
+    const needPct = Math.round((need / base) * 100);
+    const wantPct = Math.round((want / base) * 100);
+    const savingPct = Math.round((saving / base) * 100);
+    const alerts: { level: 'warn' | 'ok'; title: string; detail: string }[] = [];
+    if (income > 0 && need + want + saving > income) {
+      alerts.push({
+        level: 'warn',
+        title: 'Gasto por encima de ingresos',
+        detail: `Tus salidas y ahorro suman más que tus ingresos actuales (${Math.round(((need + want + saving) / income) * 100)}%).`,
+      });
+    }
+    if (needPct > 50) {
+      alerts.push({
+        level: 'warn',
+        title: `Necesidades en ${needPct}% (tope 50%)`,
+        detail: 'Revisa gastos fijos o suscripciones para acercar esenciales a <= 50%.',
+      });
+    }
+    if (wantPct > 30) {
+      alerts.push({
+        level: 'warn',
+        title: `Deseos en ${wantPct}% (tope 30%)`,
+        detail: 'Reduce compras impulsivas o ocio esta semana para volver a <= 30%.',
+      });
+    }
+    if (income > 0 && savingPct < 20) {
+      alerts.push({
+        level: 'warn',
+        title: `Ahorro en ${savingPct}% (meta 20%)`,
+        detail: 'Aparta un porcentaje automático al recibir tu próximo ingreso para superar 20%.',
+      });
+    }
+    return alerts;
+  }
 
   private getQuizPool(diff: DifficultyLevel): FinanceQuizItem[] {
     const byDiff = FINANCE_QUIZ_CASES.filter((q) => q.difficulty === diff);
@@ -94,6 +146,7 @@ export class FinanceView {
     );
     const quizPool = this.getQuizPool(diff);
     const activeQuiz = quizPool[prog.quizIdx % quizPool.length];
+    const alerts = this.computeBudgetAlerts();
 
     container.innerHTML = `
       <div class="al-page">
@@ -109,6 +162,9 @@ export class FinanceView {
             </div>
           </div>
           <div class="al-tool-group">
+            <button type="button" class="al-btn al-btn-sm ${alerts.length > 0 ? 'al-btn-warn' : ''}" id="al-fin-bell" aria-expanded="${this.alertsOpen}" title="Alertas 50/30/20">
+              ${Icons.bell(15)}<span>Alertas (${alerts.length})</span>
+            </button>
             <div class="al-diff-pills" role="group" aria-label="Moneda">
               ${(['S/', '$', '€'] as const)
                 .map(
@@ -119,6 +175,22 @@ export class FinanceView {
             </div>
           </div>
         </div>
+
+        ${
+          this.alertsOpen
+            ? `<section class="al-panel al-fin-alerts-panel" aria-live="polite">
+                <div class="al-didactic-prog-head">
+                  <strong>Campana 50/30/20</strong>
+                  <button type="button" class="al-btn al-btn-ghost al-btn-sm" id="al-fin-bell-close">Cerrar</button>
+                </div>
+                ${
+                  alerts.length === 0
+                    ? '<p class="al-muted" style="margin-top:6px">Sin alertas activas: tu distribución 50/30/20 está equilibrada.</p>'
+                    : `<ul class="al-bullet-list" style="margin-top:8px">${alerts.map((a) => `<li><strong>${esc(a.title)}:</strong> ${esc(a.detail)}</li>`).join('')}</ul>`
+                }
+              </section>`
+            : ''
+        }
 
         ${renderDidacticBar({
           moduleId: 'finance',
@@ -210,11 +282,11 @@ export class FinanceView {
           </label>
           <label>
             <span>Concepto</span>
-            <input type="text" id="al-fin-label" placeholder="Ej. Sueldo, pasajes, almuerzo, ahorro..." required />
+            <input type="text" id="al-fin-label" placeholder="Ej.: Almuerzo menú S/ 14.50" required />
           </label>
           <label>
             <span>Monto (${cur})</span>
-            <input type="number" id="al-fin-amount" min="0.5" step="0.5" placeholder="Ej. 120" required />
+            <input type="number" id="al-fin-amount" min="0.01" step="0.01" inputmode="decimal" placeholder="Ej.: 14.50" required />
           </label>
           <div style="grid-column:1 / -1">
             <button type="submit" class="al-btn al-btn-primary">${Icons.plus(15)}<span>Guardar movimiento</span></button>
@@ -251,13 +323,13 @@ export class FinanceView {
             ? '<p class="al-muted">Aún no registras movimientos. Agrega tu ingreso mensual y gastos clave arriba para ver tu diagnóstico 50/30/20.</p>'
             : `<div class="al-study-grid">
                 ${prog.transactions
-                  .slice(0, 18)
+                  .slice((this.txPage - 1) * TX_PAGE_SIZE, this.txPage * TX_PAGE_SIZE)
                   .map(
                     (tx) => `
                   <div class="al-study-card">
                     <div class="al-didactic-prog-head">
                       <strong>${esc(tx.label)}</strong>
-                      <button type="button" class="al-icon-btn" data-ftx-del="${tx.id}" title="Eliminar">×</button>
+                      <button type="button" class="al-icon-btn" data-ftx-del="${tx.id}" title="Eliminar movimiento" aria-label="Eliminar movimiento">${Icons.trash(14)}</button>
                     </div>
                     <div class="al-didactic-prog-head">
                       <span class="al-mastery-badge ${tx.kind === 'want' ? 'is-warn' : ''}">${kindLabels[tx.kind]}</span>
@@ -266,7 +338,8 @@ export class FinanceView {
                   </div>`
                   )
                   .join('')}
-              </div>`
+              </div>
+              ${prog.transactions.length > TX_PAGE_SIZE ? renderPagination({ id: 'fin-tx', page: this.txPage, totalItems: prog.transactions.length, pageSize: TX_PAGE_SIZE }) : ''}`
         }
       </section>
     `;
@@ -280,9 +353,9 @@ export class FinanceView {
       <section class="al-panel">
         <h2>Crear nueva meta de ahorro</h2>
         <form id="al-fin-goal-form" class="al-form-grid-3" style="margin-top:8px">
-          <label><span>Nombre de la meta</span><input type="text" id="al-fg-title" placeholder="Ej. Laptop nueva, Viaje, Certificación" required /></label>
-          <label><span>Objetivo (${cur})</span><input type="number" id="al-fg-target" min="10" step="10" placeholder="Ej. 2500" required /></label>
-          <label><span>Ahorrado actual (${cur})</span><input type="number" id="al-fg-saved" min="0" step="10" value="0" /></label>
+          <label><span>Nombre de la meta</span><input type="text" id="al-fg-title" placeholder="Ej.: Laptop para la universidad" required /></label>
+          <label><span>Objetivo (${cur})</span><input type="number" id="al-fg-target" min="1" step="0.01" inputmode="decimal" placeholder="Ej.: 2500" required /></label>
+          <label><span>Ya tienes ahorrado (${cur}, opcional)</span><input type="number" id="al-fg-saved" min="0" step="0.01" inputmode="decimal" placeholder="Ej.: 300" /></label>
           <div style="grid-column:1 / -1">
             <button type="submit" class="al-btn al-btn-primary">${Icons.plus(15)}<span>Guardar meta</span></button>
           </div>
@@ -296,7 +369,7 @@ export class FinanceView {
                 <div class="al-study-card ${pct >= 100 ? 'is-done' : ''}">
                   <div class="al-didactic-prog-head">
                     <strong>${esc(g.title)}</strong>
-                    <button type="button" class="al-icon-btn" data-fg-del="${g.id}" title="Eliminar meta">×</button>
+                    <button type="button" class="al-icon-btn" data-fg-del="${g.id}" title="Eliminar meta" aria-label="Eliminar meta">${Icons.trash(14)}</button>
                   </div>
                   <progress class="al-didactic-meter" value="${pct}" max="100"></progress>
                   <div class="al-didactic-prog-head">
@@ -304,6 +377,7 @@ export class FinanceView {
                     <span class="al-mastery-badge">${pct}%</span>
                   </div>
                   <div class="al-tool-group" style="margin-top:6px">
+                    <button type="button" class="al-btn al-btn-sm" data-fg-add="${g.id}:-50" ${g.saved <= 0 ? 'disabled' : ''} title="Restar un aporte">-50</button>
                     <button type="button" class="al-btn al-btn-sm" data-fg-add="${g.id}:50">+50</button>
                     <button type="button" class="al-btn al-btn-sm" data-fg-add="${g.id}:100">+100</button>
                     <button type="button" class="al-btn al-btn-sm al-btn-primary" data-fg-add="${g.id}:250">+250</button>
@@ -432,7 +506,20 @@ export class FinanceView {
     `;
   }
 
+  private async confirmDelete(title: string, message: string): Promise<boolean> {
+    return Boolean(await askDialog({ title, message, actions: [{ value: 'ok', label: 'Eliminar', danger: true }] }));
+  }
+
   private bindEvents(container: HTMLElement, activeQuiz: FinanceQuizItem, quizLen: number): void {
+    container.querySelector('#al-fin-bell')?.addEventListener('click', () => {
+      this.alertsOpen = !this.alertsOpen;
+      this.render(container);
+    });
+    container.querySelector('#al-fin-bell-close')?.addEventListener('click', () => {
+      this.alertsOpen = false;
+      this.render(container);
+    });
+
     container.querySelectorAll<HTMLButtonElement>('[data-fcur]').forEach((btn) => {
       btn.addEventListener('click', () => {
         lifeStore.updateProgress('finance', { currency: btn.dataset.fcur as 'S/' | '$' | '€' });
@@ -457,13 +544,24 @@ export class FinanceView {
       const amount = parseFloat(container.querySelector<HTMLInputElement>('#al-fin-amount')!.value);
       if (!label || !Number.isFinite(amount) || amount <= 0) return;
       lifeStore.addFinanceTransaction({ kind, label, amount });
+      this.txPage = 1;
+      this.render(container);
+    });
+
+    bindPagination(container, 'fin-tx', (page) => {
+      this.txPage = page;
       this.render(container);
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-ftx-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        lifeStore.deleteFinanceTransaction(btn.dataset.ftxDel!);
+      btn.addEventListener('click', async () => {
+        const tx = lifeStore.get().progress.finance.transactions.find((t) => t.id === btn.dataset.ftxDel);
+        if (!tx || !(await this.confirmDelete('Eliminar movimiento', `«${tx.label}» saldrá de tu presupuesto. No se puede deshacer.`))) return;
+        lifeStore.deleteFinanceTransaction(tx.id);
+        const left = lifeStore.get().progress.finance.transactions.length;
+        this.txPage = clampPage(this.txPage, totalPages(left, TX_PAGE_SIZE));
         this.render(container);
+        showToast('Movimiento eliminado');
       });
     });
 
@@ -483,15 +581,18 @@ export class FinanceView {
         const delta = parseFloat(deltaStr) || 0;
         const goal = lifeStore.get().progress.finance.goals.find((g) => g.id === id);
         if (!goal) return;
-        lifeStore.upsertFinanceGoal({ ...goal, saved: goal.saved + delta });
+        lifeStore.upsertFinanceGoal({ ...goal, saved: Math.max(0, goal.saved + delta) });
         this.render(container);
       });
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-fg-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        lifeStore.deleteFinanceGoal(btn.dataset.fgDel!);
+      btn.addEventListener('click', async () => {
+        const goal = lifeStore.get().progress.finance.goals.find((g) => g.id === btn.dataset.fgDel);
+        if (!goal || !(await this.confirmDelete('Eliminar meta', `«${goal.title}» y su avance se borrarán. No se puede deshacer.`))) return;
+        lifeStore.deleteFinanceGoal(goal.id);
         this.render(container);
+        showToast('Meta eliminada');
       });
     });
 

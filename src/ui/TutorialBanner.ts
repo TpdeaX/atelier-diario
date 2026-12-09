@@ -55,18 +55,18 @@ export function renderTutorialBanner(spec: SectionTutorialSpec): string {
         <div class="al-tutorial-actions">
           <button
             type="button"
-            class="al-btn al-btn-sm al-tutorial-done-btn ${isDone ? 'al-btn-primary' : ''}"
-            aria-pressed="${isDone}"
-            title="Marcar esta guía como vista (suma +15 XP una vez)"
+            class="al-btn al-btn-sm al-tutorial-done-btn"
+            ${isDone ? 'hidden' : ''}
+            title="Marcar como vista y plegar (+15 XP una vez)"
           >
-            ${Icons.check(13)}<span>${isDone ? 'Vista' : 'Entendido'}</span>
+            ${Icons.check(13)}<span>Entendido</span>
           </button>
           <button
             type="button"
             class="al-btn al-btn-sm al-tutorial-toggle"
             aria-expanded="${isOpen}"
           >
-            ${Icons.chevronDown(14)}<span class="al-tutorial-toggle-label">${isOpen ? 'Ocultar pasos' : 'Ver pasos'}</span>
+            ${Icons.chevronDown(14)}<span class="al-tutorial-toggle-label">${isOpen ? 'Ocultar pasos' : isDone ? 'Ver guía' : 'Ver pasos'}</span>
           </button>
         </div>
       </div>
@@ -89,28 +89,28 @@ export function bindTutorialBanners(root: HTMLElement): void {
     const bodyEl = box.querySelector<HTMLElement>('.al-tutorial-body');
     if (!toggleBtn || !bodyEl) return;
 
-    toggleBtn.addEventListener('click', () => {
-      const nextOpen = !box.classList.contains('is-open');
-      box.classList.toggle('is-open', nextOpen);
-      box.dataset.tutOpen = nextOpen ? '1' : '0';
-      toggleBtn.setAttribute('aria-expanded', String(nextOpen));
+    const setOpen = (open: boolean) => {
+      box.classList.toggle('is-open', open);
+      box.dataset.tutOpen = open ? '1' : '0';
+      toggleBtn.setAttribute('aria-expanded', String(open));
       if (labelEl) {
-        labelEl.textContent = nextOpen ? 'Ocultar pasos' : 'Ver pasos';
+        labelEl.textContent = open ? 'Ocultar pasos' : box.classList.contains('is-done') ? 'Ver guía' : 'Ver pasos';
       }
-      bodyEl.hidden = !nextOpen;
-      if (id) lifeStore.setTutorialOpen(id, nextOpen);
-    });
+      bodyEl.hidden = !open;
+      if (id) lifeStore.setTutorialOpen(id, open);
+    };
+
+    toggleBtn.addEventListener('click', () => setOpen(!box.classList.contains('is-open')));
 
     doneBtn?.addEventListener('click', () => {
       if (!id) return;
-      const done = lifeStore.toggleTutorialDone(id);
-      box.classList.toggle('is-done', done);
-      doneBtn.classList.toggle('al-btn-primary', done);
-      doneBtn.setAttribute('aria-pressed', String(done));
-      const span = doneBtn.querySelector('span');
-      if (span) span.textContent = done ? 'Vista' : 'Entendido';
+      if (!lifeStore.isTutorialDone(id)) lifeStore.toggleTutorialDone(id);
+      box.classList.add('is-done');
+      doneBtn.hidden = true;
       const badgeSpan = box.querySelector('.al-tutorial-badge span');
-      if (badgeSpan) badgeSpan.textContent = done ? 'Guía vista' : 'Cómo usar';
+      if (badgeSpan) badgeSpan.textContent = 'Guía vista';
+      setOpen(false);
+      toggleBtn.focus();
     });
   });
 }

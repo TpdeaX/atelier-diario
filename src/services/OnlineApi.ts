@@ -71,23 +71,7 @@ export function stripHtmlSafe(raw: string): string {
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<\/?(?:p|div|br|li|tr|td|th|h[1-6]|section|article)\b[^>]*>/gi, ' ')
     .replace(/<[^>]*>/g, '');
-  const decoded = withoutBlocks.replace(
-    /&(nbsp|amp|lt|gt|quot|apos|ndash|mdash|laquo|raquo|#\d+|#x[0-9a-fA-F]+);/gi,
-    (full, token: string) => {
-      const low = token.toLowerCase();
-      if (low in NAMED_HTML_ENTITIES) return NAMED_HTML_ENTITIES[low];
-      if (low.startsWith('#x')) {
-        const cp = Number.parseInt(low.slice(2), 16);
-        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
-      }
-      if (low.startsWith('#')) {
-        const cp = Number.parseInt(low.slice(1), 10);
-        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
-      }
-      return full;
-    }
-  );
-  return decoded.replace(/\s+/g, ' ').trim();
+  return decodeHtmlEntities(withoutBlocks).replace(/\s+/g, ' ').trim();
 }
 
 /** Valida URLs de imagen provenientes de APIs externas: solo protocolo https:. */
@@ -340,6 +324,11 @@ export async function searchWikisource(query: string): Promise<WikisourceSearchI
   }));
 }
 
+/* ---------- Wikisource: extracción de texto legible ---------- */
+
+// Todo lo que sigue a estos encabezados es ediciones, bibliografía o enlaces, no la obra.
+const WIKISOURCE_STOP_HEADINGS = /^(?:véase también|referencias|enlaces externos|notas(?: al pie)?|bibliografía|ediciones|otras ediciones)$/i;
+
 const WIKISOURCE_NOISE_SELECTORS = [
   'style',
   'script',
@@ -364,94 +353,197 @@ const WIKISOURCE_NOISE_SELECTORS = [
   'figure',
 ].join(', ');
 
-/** Extrae párrafos legibles y enlaces de capítulos desde el HTML devuelto por `action=parse` de Wikisource. */
-export function extractWikisourceFromHtml(
-  html: string,
-  pageTitle: string
-): { paragraphs: string[]; bodyLinks: string[] } {
-  if (!html || typeof html !== 'string') return { paragraphs: [], bodyLinks: [] };
+const WIKISOURCE_NOISE_CLASSES = new Set([
+  'noprint',
+  'ws-noexport',
+  'wsbox-main',
+  'mw-editsection',
+  'toc',
+  'references',
+  'licenseContainer',
+  'plainlinks',
+  'sisterproject',
+  'infobox',
+  'metadata',
+  'pagenum',
+  'ws-pagenum',
+]);
 
-  const normSelf = pageTitle.trim().toLowerCase();
-
-  if (typeof DOMParser !== 'undefined') {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const root = doc.querySelector('.mw-parser-output') ?? doc.body;
-    root.querySelectorAll(WIKISOURCE_NOISE_SELECTORS).forEach((el) => el.remove());
-
-    const bodyLinks: string[] = [];
-    const seenLinks = new Set<string>();
-    root.querySelectorAll<HTMLAnchorElement>('a[href^="/wiki/"]').forEach((a) => {
-      const titleAttr = (a.getAttribute('title') || '').trim();
-      if (!titleAttr || titleAttr.includes(':') || titleAttr.includes('(la página no existe)')) return;
-      if (titleAttr.toLowerCase() === normSelf) return;
-      if (!seenLinks.has(titleAttr)) {
-        seenLinks.add(titleAttr);
-        bodyLinks.push(titleAttr);
-      }
-    });
-
-    const paragraphs: string[] = [];
-    const seenPara = new Set<string>();
-    const pushPara = (raw: string) => {
-      const cleaned = raw
-        .replace(/\u00a0/g, ' ')
-        .replace(/[ \t]+\n/g, '\n')
-        .replace(/\n[ \t]+/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .replace(/[ \t]{2,}/g, ' ')
-        .trim();
-      if (cleaned.length < 4) return;
-      if (seenPara.has(cleaned)) return;
-      seenPara.add(cleaned);
-      paragraphs.push(cleaned);
-    };
-
-    const blocks = root.querySelectorAll('.poem, p, dd, blockquote, h2, h3');
-    blocks.forEach((el) => {
-      if (el.closest('.poem') && !el.classList.contains('poem')) return;
-      if (el.closest('blockquote') && el.tagName !== 'BLOCKQUOTE') return;
-      if (el.tagName === 'P' && el.closest('dd')) return;
-      if (el.classList.contains('poem')) {
-        const clone = el.cloneNode(true) as HTMLElement;
-        clone.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-        clone.querySelectorAll('p').forEach((p) => {
-          p.append('\n');
-        });
-        const verses = (clone.textContent ?? '')
-          .split(/\n{2,}/)
-          .map((stanza) => stanza.trim())
-          .filter((stanza) => stanza.length > 0);
-        verses.forEach(pushPara);
-      } else {
-        const text = (el.textContent ?? '').trim();
-        // Evitar líneas de índice cortas que son solo enlaces de lista
-        const linksInEl = el.querySelectorAll('a').length;
-        if (linksInEl >= 3 && text.length < 180) return;
-        pushPara(text);
-      }
-    });
-
-    if (paragraphs.length === 0) {
-      const rawFallback = (root.textContent ?? '')
-        .split(/\n{2,}/)
-        .map((chunk) => chunk.trim())
-        .filter((chunk) => chunk.length >= 25);
-      rawFallback.forEach(pushPara);
+function decodeHtmlEntities(raw: string): string {
+  return raw.replace(
+    /&(nbsp|amp|lt|gt|quot|apos|ndash|mdash|laquo|raquo|#\d+|#x[0-9a-fA-F]+);/gi,
+    (full, token: string) => {
+      const low = token.toLowerCase();
+      if (low in NAMED_HTML_ENTITIES) return NAMED_HTML_ENTITIES[low];
+      const cp = low.startsWith('#x')
+        ? Number.parseInt(low.slice(2), 16)
+        : low.startsWith('#')
+          ? Number.parseInt(low.slice(1), 10)
+          : NaN;
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
     }
+  );
+}
 
-    return { paragraphs, bodyLinks };
+/** Reemplaza cada <tag ...> que cumpla `match` junto con su contenido (contando anidados). */
+function replaceBlocks(
+  html: string,
+  tag: string,
+  match: (openTag: string) => boolean,
+  make: (inner: string) => string
+): string {
+  const open = new RegExp(`<${tag}\\b[^>]*>`, 'gi');
+  const anyTag = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+  let out = '';
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = open.exec(html))) {
+    if (!match(m[0])) continue;
+    const innerStart = m.index + m[0].length;
+    anyTag.lastIndex = innerStart;
+    let depth = 1;
+    let innerEnd = html.length;
+    let end = html.length;
+    for (let t = anyTag.exec(html); t; t = anyTag.exec(html)) {
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) {
+        innerEnd = t.index;
+        end = t.index + t[0].length;
+        break;
+      }
+    }
+    out += html.slice(last, m.index) + make(html.slice(innerStart, innerEnd));
+    last = end;
+    open.lastIndex = end;
   }
+  return out + html.slice(last);
+}
 
-  // Fallback puro para Node tests (sin DOMParser)
-  const stripped = html
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<div[^>]+id="(?:headertemplate|footertemplate|ws-data)"[^>]*>[\s\S]*?<\/div>/gi, '');
+const tagClasses = (openTag: string): string[] =>
+  (/\bclass="([^"]*)"/i.exec(openTag)?.[1] ?? '').split(/\s+/).filter(Boolean);
+const tagId = (openTag: string): string => /\bid="([^"]*)"/i.exec(openTag)?.[1] ?? '';
+
+/** Versos de un bloque de poema -> estrofas (cada estrofa son sus versos separados por \n). */
+function poemToStanzas(inner: string): string[] {
+  const text = decodeHtmlEntities(
+    inner
+      .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<span\b[^>]*ws-poema-indent[^>]*>[\s\S]*?<\/span>/gi, '')
+      .replace(/<br\s*\/?>[ \t]*\n?/gi, '\n')
+      .replace(/<div\b[^>]*ws-poema-estrofa[^>]*>/gi, '\n\n')
+      .replace(/<\/(?:p|div|li|dd)>/gi, '\n')
+      // Verso pegado a verso sin <br> ni espacio: se decide abajo si es salto o la misma palabra.
+      .replace(/<\/span>(?=<span\b)/gi, '\u0001')
+      .replace(/<[^>]+>/g, '')
+  ).replace(/\u0001/g, (_m, at: number, whole: string) => {
+    const prev = whole[at - 1] ?? '';
+    const next = whole[at + 1] ?? '';
+    if (!prev || !next || /\s/.test(prev) || /\s/.test(next)) return '';
+    return /[,;:.!?…»)]/.test(prev) || /[A-ZÁÉÍÓÚÑ¿¡«"—]/.test(next) ? '\n' : '';
+  });
+
+  const stanzas: string[] = [];
+  let current: string[] = [];
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/[\s  -​]+/g, ' ').trim();
+    if (line) current.push(line);
+    else if (current.length) {
+      stanzas.push(current.join('\n'));
+      current = [];
+    }
+  }
+  if (current.length) stanzas.push(current.join('\n'));
+  return stanzas;
+}
+
+/** Saca los poemas del HTML y deja `<p>@@POEMn@@</p>`: ningún parser posterior los pega ni los parte. */
+function extractPoems(html: string): { html: string; poems: string[][] } {
+  const poems: string[][] = [];
+  const out = replaceBlocks(
+    html,
+    'div',
+    (open) => tagClasses(open).some((c) => c === 'poem' || c === 'ws-poema'),
+    (inner) => {
+      poems.push(poemToStanzas(inner));
+      return `<p>@@POEM${poems.length - 1}@@</p>`;
+    }
+  );
+  return { html: out, poems };
+}
+
+/** Entradas de índice o de ediciones: casi todo el texto es un enlace de navegación. */
+function isIndexBlock(tag: string, inner: string, text: string): boolean {
+  if (tag === 'h2' || tag === 'h3') return false;
+  const links = [...inner.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)];
+  if (links.length === 0) return false;
+  const linked = links.reduce((n, m) => n + stripHtmlSafe(m[1]).length, 0);
+  const cover = linked / Math.max(1, text.length);
+  if (tag === 'dd' || tag === 'li') return cover >= 0.5 && text.length < 200;
+  return (links.length >= 3 && text.length < 180) || (cover >= 0.8 && text.length < 200);
+}
+
+function blocksFromDom(html: string, normSelf: string): { raw: string[]; bodyLinks: string[] } {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const root = doc.querySelector('.mw-parser-output') ?? doc.body;
+  root.querySelectorAll(WIKISOURCE_NOISE_SELECTORS).forEach((el) => el.remove());
 
   const bodyLinks: string[] = [];
   const seenLinks = new Set<string>();
-  const linkRe = /<a\b[^>]*href="\/wiki\/[^"]+"[^>]*title="([^"]+)"/gi;
-  let lm: RegExpExecArray | null;
-  while ((lm = linkRe.exec(stripped)) !== null) {
+  root.querySelectorAll<HTMLAnchorElement>('a[href^="/wiki/"]').forEach((a) => {
+    const titleAttr = (a.getAttribute('title') || '').trim();
+    if (!titleAttr || titleAttr.includes(':') || titleAttr.includes('(la página no existe)')) return;
+    if (titleAttr.toLowerCase() === normSelf) return;
+    if (!seenLinks.has(titleAttr)) {
+      seenLinks.add(titleAttr);
+      bodyLinks.push(titleAttr);
+    }
+  });
+
+  const raw: string[] = [];
+  for (const el of Array.from(root.querySelectorAll('p, dd, blockquote, h2, h3'))) {
+    const tag = el.tagName.toLowerCase();
+    const text = (el.textContent ?? '').trim();
+    if ((tag === 'h2' || tag === 'h3') && WIKISOURCE_STOP_HEADINGS.test(text.replace(/\[[^\]]*\]/g, '').trim())) break;
+    if (el.closest('blockquote') && tag !== 'blockquote') continue;
+    if (tag === 'p' && el.closest('dd')) continue;
+    if (isIndexBlock(tag, el.innerHTML, text)) continue;
+    raw.push(text);
+  }
+  if (raw.length === 0) {
+    (root.textContent ?? '')
+      .split(/\n{2,}/)
+      .map((chunk) => chunk.trim())
+      .filter((chunk) => chunk.length >= 25)
+      .forEach((chunk) => raw.push(chunk));
+  }
+  return { raw, bodyLinks };
+}
+
+/** Misma extracción sin DOM (Node y pruebas): el resultado debe coincidir con blocksFromDom. */
+function blocksFromString(html: string, normSelf: string): { raw: string[]; bodyLinks: string[] } {
+  let clean = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  for (const tag of ['div', 'span', 'sup', 'table', 'ul', 'figure']) {
+    clean = replaceBlocks(
+      clean,
+      tag,
+      (open) => {
+        const id = tagId(open);
+        if (id === 'headertemplate' || id === 'footertemplate' || id === 'ws-data' || id === 'toc') return true;
+        const classes = tagClasses(open);
+        if (tag === 'sup') return classes.includes('reference');
+        if (tag === 'figure') return true;
+        return classes.some((c) => WIKISOURCE_NOISE_CLASSES.has(c));
+      },
+      () => ''
+    );
+  }
+
+  const bodyLinks: string[] = [];
+  const seenLinks = new Set<string>();
+  for (const lm of clean.matchAll(/<a\b[^>]*href="\/wiki\/[^"]+"[^>]*title="([^"]+)"/gi)) {
     const t = stripHtmlSafe(lm[1]);
     if (!t || t.includes(':') || t.includes('(la página no existe)') || t.toLowerCase() === normSelf) continue;
     if (!seenLinks.has(t)) {
@@ -460,12 +552,47 @@ export function extractWikisourceFromHtml(
     }
   }
 
+  const raw: string[] = [];
+  for (const pm of clean.matchAll(/<(p|dd|blockquote|h2|h3)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const tag = pm[1].toLowerCase();
+    const text = stripHtmlSafe(pm[2]);
+    if ((tag === 'h2' || tag === 'h3') && WIKISOURCE_STOP_HEADINGS.test(text.replace(/\[[^\]]*\]/g, '').trim())) break;
+    if (isIndexBlock(tag, pm[2], text)) continue;
+    raw.push(text);
+  }
+  return { raw, bodyLinks };
+}
+
+/** Extrae párrafos legibles y enlaces de capítulos desde el HTML devuelto por `action=parse` de Wikisource. */
+export function extractWikisourceFromHtml(
+  html: string,
+  pageTitle: string
+): { paragraphs: string[]; bodyLinks: string[] } {
+  if (!html || typeof html !== 'string') return { paragraphs: [], bodyLinks: [] };
+
+  const normSelf = pageTitle.trim().toLowerCase();
+  const { html: prepared, poems } = extractPoems(html);
+  const { raw, bodyLinks } =
+    typeof DOMParser !== 'undefined' ? blocksFromDom(prepared, normSelf) : blocksFromString(prepared, normSelf);
+
   const paragraphs: string[] = [];
-  const pRe = /<(?:p|dd|blockquote|h2|h3)\b[^>]*>([\s\S]*?)<\/(?:p|dd|blockquote|h2|h3)>/gi;
-  let pm: RegExpExecArray | null;
-  while ((pm = pRe.exec(stripped)) !== null) {
-    const text = stripHtmlSafe(pm[1]);
-    if (text.length >= 12) paragraphs.push(text);
+  const seen = new Set<string>();
+  const push = (value: string) => {
+    const cleaned = value
+      .replace(/ /g, ' ')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    if (cleaned.length < 4 || seen.has(cleaned)) return;
+    seen.add(cleaned);
+    paragraphs.push(cleaned);
+  };
+  for (const value of raw) {
+    const poem = /^@@POEM(\d+)@@$/.exec(value.trim());
+    if (poem) poems[Number(poem[1])]?.forEach(push);
+    else push(value);
   }
   return { paragraphs, bodyLinks };
 }

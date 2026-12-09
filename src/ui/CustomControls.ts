@@ -405,6 +405,72 @@ function openDatePicker(wrap: HTMLElement, trigger: HTMLElement): void {
   positionDialogSheet(dlg, trigger, 290, 340);
 }
 
+export interface AskDialogOptions {
+  title: string;
+  message: string;
+  actions: { value: string; label: string; primary?: boolean; danger?: boolean }[];
+  input?: { value: string; placeholder: string };
+}
+
+/** Reemplazo de confirm()/prompt(): resuelve null si se cancela (botón, Esc o fondo). */
+export function askDialog(opts: AskDialogOptions): Promise<{ value: string; text: string } | null> {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'al-ask-dialog';
+  dlg.setAttribute('aria-label', opts.title);
+  dlg.innerHTML = `
+    <div class="al-ask-body">
+      <h2>${esc(opts.title)}</h2>
+      <p>${esc(opts.message)}</p>
+      ${opts.input ? `<input type="text" value="${esc(opts.input.value)}" placeholder="${esc(opts.input.placeholder)}" maxlength="80" />` : ''}
+      <div class="al-ask-actions">
+        <button type="button" class="al-btn" data-ask="">Cancelar</button>
+        ${opts.actions
+          .map(
+            (a) =>
+              `<button type="button" class="al-btn ${a.primary ? 'al-btn-primary' : ''} ${a.danger ? 'al-btn-danger' : ''}" data-ask="${esc(a.value)}">${esc(a.label)}</button>`
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(dlg);
+
+  return new Promise((resolve) => {
+    let result: { value: string; text: string } | null = null;
+    const input = dlg.querySelector('input');
+    dlg.addEventListener('close', () => {
+      dlg.remove();
+      resolve(result);
+    });
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) return dlg.close();
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-ask]');
+      if (!btn) return;
+      if (btn.dataset.ask) result = { value: btn.dataset.ask, text: input?.value ?? '' };
+      dlg.close();
+    });
+    input?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      result = { value: opts.actions[0].value, text: input.value };
+      dlg.close();
+    });
+    dlg.showModal();
+    input?.select();
+  });
+}
+
+export function showToast(message: string, ms = 2800): void {
+  document.getElementById('al-toast')?.remove();
+  const el = document.createElement('div');
+  el.id = 'al-toast';
+  el.className = 'al-toast';
+  el.setAttribute('role', 'status');
+  el.textContent = message;
+  document.body.appendChild(el);
+  window.setTimeout(() => el.remove(), ms);
+}
+
 export function bindCustomControls(root: HTMLElement): void {
   root.querySelectorAll<HTMLElement>('[data-cselect-wrap]').forEach((wrap) => {
     if (wrap.dataset.cBound === '1') return;

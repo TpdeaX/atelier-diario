@@ -6,7 +6,7 @@ import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '
 
 type PcDrill = 'accents' | 'speed' | 'classic';
 type MobileDrill = 'agile' | 'orthowords' | 'sprint30';
-type PcMode = 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'adaptativo';
+type PcMode = 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
 type MobileMode = 'agile' | 'orthowords' | 'sprint30' | 'precision' | 'frases';
 
 const PC_MODE_LABELS: Record<PcMode, string> = {
@@ -15,6 +15,7 @@ const PC_MODE_LABELS: Record<PcMode, string> = {
   classic: 'Párrafo clásico',
   filas: 'Filas guía',
   codigo: 'Código JS/TS/Angular/SQL',
+  regex: 'Regex',
   adaptativo: 'Adaptativo',
 };
 
@@ -90,6 +91,16 @@ const TYPING_TUTORIALS: Record<string, Omit<SectionTutorialSpec, 'id' | 'moduleN
       'Rota entre fragmentos de JavaScript, Angular, TypeScript, SQL y HTML con Otro texto.',
     ],
     tip: 'En código vale más la precisión exacta que la prisa: cada símbolo cuenta.',
+  },
+  'pc:regex': {
+    sectionName: 'PC · Expresiones regulares',
+    summary: 'Teclea patrones reales (DNI, RUC, fechas, claves) donde cada barra, llave y símbolo importa.',
+    steps: [
+      'Lee el patrón completo antes de teclear: las barras / y las llaves { } van por pares.',
+      'Las contrabarras \ cuentan: escribe \d, \w y \s tal cual aparecen en el modelo.',
+      'Repite el mismo patrón hasta bajar de 3 errores y pasa al siguiente con Otro texto.',
+    ],
+    tip: 'Una sola llave o barra de más rompe la expresión: en regex la precisión pesa más que la velocidad.',
   },
   'pc:adaptativo': {
     sectionName: 'PC · Práctica adaptativa',
@@ -254,6 +265,25 @@ const PC_TEXTS: Record<Exclude<PcMode, 'adaptativo'>, string[]> = {
     "const list = '@for (item of items(); track item.id) { <li>{{ item.name }}</li> } @empty { <li>Sin datos</li> }';",
     "const form = new FormGroup({ email: new FormControl('', Validators.required), age: new FormControl(18) });",
   ],
+  // Expresiones regulares de uso real (DNI y RUC de Perú, fechas, claves): cada barra y cada llave cuenta.
+  regex: [
+    'const dni = /^\\d{8}$/;',
+    'const celular = /^9\\d{8}$/;',
+    'const ruc = /^(10|15|17|20)\\d{9}$/;',
+    'const hora = /^([01]\\d|2[0-3]):[0-5]\\d$/;',
+    'const placa = /^[A-Z]{3}-\\d{3}$/;',
+    'const hex = /^#(?:[0-9a-f]{3}){1,2}$/i;',
+    'const email = /^[\\w.+-]+@[\\w-]+\\.[\\w.]{2,}$/i;',
+    'const fecha = /^(0[1-9]|[12]\\d|3[01])\\/(0[1-9]|1[0-2])\\/\\d{4}$/;',
+    'const clave = /^(?=.*[A-Z])(?=.*\\d).{8,}$/;',
+    "const limpio = texto.replace(/\\s+/g, ' ').trim();",
+    'const palabras = texto.match(/\\b\\p{L}+\\b/gu) ?? [];',
+    'const [, anio, mes, dia] = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(iso) ?? [];',
+    'const url = /^https?:\\/\\/[^\\s/$.?#][^\\s]*$/i;',
+    "const slug = t.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-');",
+    'const nombre = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?: [A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)*$/;',
+    "SELECT correo FROM usuarios WHERE correo ~ '^[^@]+@[^@]+\\.[a-z]{2,}$';",
+  ],
 };
 
 const MOBILE_PHRASES: Record<Exclude<MobileMode, 'sprint30'>, string[]> = {
@@ -382,7 +412,31 @@ const FINGER_HINTS: Record<string, string> = {
   l: 'Anular der.', o: 'Anular der.', '.': 'Anular der.',
   ñ: 'Meñique der.', p: 'Meñique der.', '-': 'Meñique der.',
   ' ': 'Pulgar (Espacio)',
+  '1': 'Meñique izq.', '2': 'Anular izq.', '3': 'Medio izq.', '4': 'Índice izq.', '5': 'Índice izq.',
+  '6': 'Índice der.', '7': 'Índice der.', '8': 'Medio der.', '9': 'Anular der.', '0': 'Meñique der.',
 };
+
+/** Dedos de la técnica de 10 dedos; `key` coincide con el texto de FINGER_HINTS. */
+const HAND_FINGERS: { id: string; label: string; hint: string; x: number; top: number; h: number }[] = [
+  { id: 'izq-meñique', label: 'Meñique', hint: 'Meñique izq.', x: 18, top: 52, h: 46 },
+  { id: 'izq-anular', label: 'Anular', hint: 'Anular izq.', x: 56, top: 34, h: 64 },
+  { id: 'izq-medio', label: 'Medio', hint: 'Medio izq.', x: 94, top: 24, h: 74 },
+  { id: 'izq-índice', label: 'Índice', hint: 'Índice izq.', x: 132, top: 34, h: 64 },
+  { id: 'izq-pulgar', label: 'Pulgar', hint: 'Pulgar (Espacio)', x: 172, top: 70, h: 42 },
+  { id: 'der-pulgar', label: 'Pulgar', hint: 'Pulgar (Espacio)', x: 242, top: 70, h: 42 },
+  { id: 'der-índice', label: 'Índice', hint: 'Índice der.', x: 282, top: 34, h: 64 },
+  { id: 'der-medio', label: 'Medio', hint: 'Medio der.', x: 320, top: 24, h: 74 },
+  { id: 'der-anular', label: 'Anular', hint: 'Anular der.', x: 358, top: 34, h: 64 },
+  { id: 'der-meñique', label: 'Meñique', hint: 'Meñique der.', x: 396, top: 52, h: 46 },
+];
+
+const POSTURE_TIPS: { title: string; detail: string }[] = [
+  { title: 'Espalda apoyada', detail: 'Siéntate al fondo de la silla, con la espalda recta y los hombros sueltos.' },
+  { title: 'Codos a 90°', detail: 'Antebrazos paralelos al suelo; los codos cerca del cuerpo.' },
+  { title: 'Muñecas neutras', detail: 'Ni dobladas hacia arriba ni apoyadas con peso: flotan sobre el teclado.' },
+  { title: 'Pantalla a la altura de los ojos', detail: 'El borde superior de la pantalla queda a la altura de tus ojos, a un brazo de distancia.' },
+  { title: 'Pies apoyados', detail: 'Ambos pies planos en el suelo, rodillas a unos 90°.' },
+];
 
 const VKBD_ROWS: string[][] = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
@@ -441,6 +495,8 @@ export class TypingView {
 
   private lastWpm = 0;
   private lastAcc: number | null = null;
+  /** 'ten' ilumina el dedo que toca; 'free' deja que cada quien use los dedos que le sean cómodos. */
+  private technique: 'ten' | 'free' = 'ten';
 
   constructor() {
     this.resetRound(false);
@@ -628,6 +684,7 @@ export class TypingView {
           <button type="button" class="al-seg-btn ${pcMode === 'classic' ? 'is-active' : ''}" data-pcmode="classic">Párrafo clásico (${PC_TEXTS.classic.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'filas' ? 'is-active' : ''}" data-pcmode="filas">Filas guía (${PC_TEXTS.filas.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'codigo' ? 'is-active' : ''}" data-pcmode="codigo">Código JS/TS/Angular/SQL (${PC_TEXTS.codigo.length})</button>
+          <button type="button" class="al-seg-btn ${pcMode === 'regex' ? 'is-active' : ''}" data-pcmode="regex">Regex (${PC_TEXTS.regex.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'adaptativo' ? 'is-active' : ''}" data-pcmode="adaptativo">Adaptativo (${weakKeys.length > 0 ? `${weakKeys.length} teclas` : 'sin fallos aún'})</button>
         </div>`
         : `
@@ -691,7 +748,11 @@ export class TypingView {
 
         <section class="al-panel al-typing-card">
           <div class="al-typing-stats">
-            <div><span>Velocidad (meta ${goalWpm})</span><strong id="al-typ-wpm">${this.lastWpm} PPM</strong></div>
+            <div>
+              <span>Velocidad (meta ${goalWpm})</span>
+              <strong id="al-typ-wpm">${this.lastWpm} PPM</strong>
+              <progress class="al-didactic-meter al-typ-wpm-meter" id="al-typ-wpm-meter" value="${Math.min(goalWpm, this.lastWpm)}" max="${goalWpm}" aria-label="Velocidad frente a la meta"></progress>
+            </div>
             <div><span>Precisión</span><strong id="al-typ-acc">${this.lastAcc === null ? '—' : `${this.lastAcc}%`}</strong></div>
             ${
               eff === 'mobile' && mMode === 'sprint30'
@@ -741,6 +802,7 @@ export class TypingView {
               </label>
               <span class="al-mono-pill" id="al-finger-hint">${this.currentFingerHint()}</span>
             </div>
+            ${prefs.showFingerGuide ? this.renderPostureAndHandsHtml() : ''}
             ${prefs.showFingerGuide ? this.renderVirtualKeyboardHtml() : ''}`
               : ''
           }
@@ -829,12 +891,74 @@ export class TypingView {
     }
   }
 
+  private renderHandsSvg(): string {
+    const nextChar = this.finished ? '' : (this.targetText[this.typedText.length] ?? '');
+    const lit = nextChar ? FINGER_HINTS[normalizeKey(nextChar)] : undefined;
+    const fingers = HAND_FINGERS.map((f) => {
+      const on = lit === f.hint;
+      return `
+        <g class="al-hand-finger ${on ? 'is-lit' : ''}" data-finger-hint="${esc(f.hint)}">
+          <rect x="${f.x}" y="${f.top}" width="28" height="${f.h}" rx="14"></rect>
+          <text x="${f.x + 14}" y="${f.top + f.h + 14}" text-anchor="middle">${f.label}</text>
+        </g>`;
+    }).join('');
+    return `
+      <svg class="al-hands-svg" viewBox="0 0 440 150" role="img" aria-label="Ambas manos sobre el teclado con el dedo de la siguiente tecla resaltado">
+        <rect class="al-hand-palm" x="10" y="92" width="190" height="14" rx="7"></rect>
+        <rect class="al-hand-palm" x="240" y="92" width="190" height="14" rx="7"></rect>
+        ${fingers}
+        <text class="al-hand-title" x="105" y="146" text-anchor="middle">Mano izquierda</text>
+        <text class="al-hand-title" x="335" y="146" text-anchor="middle">Mano derecha</text>
+      </svg>`;
+  }
+
+  private renderPostureAndHandsHtml(): string {
+    const ten = this.technique === 'ten';
+    return `
+      <div class="al-typ-technique" role="group" aria-label="Técnica de escritura">
+        <span class="al-diff-caption">Técnica</span>
+        <div class="al-seg-tabs">
+          <button type="button" class="al-seg-btn ${ten ? 'is-active' : ''}" data-technique="ten" aria-pressed="${ten}" title="Cada dedo tiene sus teclas: es la que permite escribir sin mirar el teclado.">Técnica 10 dedos</button>
+          <button type="button" class="al-seg-btn ${ten ? '' : 'is-active'}" data-technique="free" aria-pressed="${!ten}" title="Usa los dedos que te resulten cómodos, por ejemplo si tienes manos grandes o escribes con pocos dedos.">Modo libre / manos grandes</button>
+        </div>
+      </div>
+      <div class="al-typ-hands" id="al-typ-hands">
+        ${
+          ten
+            ? this.renderHandsSvg()
+            : '<p class="al-muted">Modo libre: no se marca ningún dedo. El teclado visual de abajo sigue señalando la tecla siguiente.</p>'
+        }
+      </div>
+      <details class="al-typ-posture">
+        <summary>${Icons.activity(14)}<span>Postura al teclear (5 puntos)</span></summary>
+        <ul class="al-typ-posture-list">
+          ${POSTURE_TIPS.map(
+            (t) => `
+            <li class="al-typ-posture-item">
+              <span class="al-typ-posture-ico">${Icons.check(14)}</span>
+              <span><strong>${esc(t.title)}</strong> ${esc(t.detail)}</span>
+            </li>`
+          ).join('')}
+        </ul>
+      </details>
+    `;
+  }
+
+  private updateHands(container: HTMLElement): void {
+    const nextChar = this.finished ? '' : (this.targetText[this.typedText.length] ?? '');
+    const lit = this.technique === 'ten' && nextChar ? FINGER_HINTS[normalizeKey(nextChar)] : undefined;
+    container.querySelectorAll<SVGGElement>('[data-finger-hint]').forEach((g) => {
+      g.classList.toggle('is-lit', g.dataset.fingerHint === lit);
+    });
+  }
+
   private currentFingerHint(): string {
     if (!lifeStore.get().modulePrefs.typing.showFingerGuide) return 'Guía oculta';
     const nextChar = this.targetText[this.typedText.length] ?? '';
     if (!nextChar) return 'Completado';
     const base = normalizeKey(nextChar);
-    return `Siguiente «${nextChar === ' ' ? 'ESPACIO' : nextChar}» -> ${FINGER_HINTS[base] ?? 'Mano cercana'}`;
+    if (this.technique === 'free') return `Siguiente «${nextChar === ' ' ? 'ESPACIO' : nextChar}»`;
+    return `Siguiente «${nextChar === ' ' ? 'ESPACIO' : nextChar}» -> ${FINGER_HINTS[base] ?? 'Revisa la tecla en tu distribución de teclado'}`;
   }
 
   private renderTargetCharsHtml(): string {
@@ -986,6 +1110,15 @@ export class TypingView {
     const progEl = container.querySelector<HTMLElement>('#al-typ-prog');
     const sprintEl = container.querySelector<HTMLElement>('#al-typ-sprint');
     const hintEl = container.querySelector<HTMLElement>('#al-finger-hint');
+    const wpmMeterEl = container.querySelector<HTMLProgressElement>('#al-typ-wpm-meter');
+
+    container.querySelectorAll<HTMLButtonElement>('[data-technique]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.technique = btn.dataset.technique === 'free' ? 'free' : 'ten';
+        this.render(container);
+        container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+      });
+    });
 
     inputEl.addEventListener('input', () => {
       if (this.finished) return;
@@ -1054,6 +1187,7 @@ export class TypingView {
           this.targetText = this.sprintCurrentWord;
           promptEl.innerHTML = this.renderTargetCharsHtml();
           wpmEl.textContent = `${this.lastWpm} PPM`;
+          if (wpmMeterEl) wpmMeterEl.value = Math.min(wpmMeterEl.max, this.lastWpm);
           accEl.textContent = `${this.lastAcc}%`;
           if (sprintEl) {
             sprintEl.textContent = `${this.sprintSeconds}s · ${this.sprintWordsDone}/${this.sprintWordsAttempted} pal.`;
@@ -1083,7 +1217,11 @@ export class TypingView {
       accEl.textContent = `${acc}%`;
       if (progEl) progEl.textContent = `${this.typedText.length}/${this.targetText.length}`;
       if (hintEl) hintEl.textContent = this.currentFingerHint();
-      if (eff === 'pc') this.updateVirtualKeyboard(container);
+      if (eff === 'pc') {
+        this.updateVirtualKeyboard(container);
+        this.updateHands(container);
+      }
+      if (wpmMeterEl) wpmMeterEl.value = Math.min(wpmMeterEl.max, wpm);
 
       if (this.typedText === this.targetText) {
         this.finished = true;
