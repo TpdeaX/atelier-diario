@@ -5,23 +5,27 @@ import {
   DRAWING_BLOCKS,
   DRAWING_LESSONS,
   DRAWING_SWATCHES,
+  DRAWING_TONE_SCALE,
   DRAWING_TOPIC_CHIPS,
   evaluateDrawingCoverage,
   mirrorStrokePoints,
   parseNormalizedPathCommands,
+  toneByValue,
+  toneHex,
 } from '../src/data/DrawingBank.ts';
 
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
-describe('DrawingBank: catalogo de 56 laminas y 12 chips de estudio', () => {
-  it('contiene exactamente 56 lecciones distribuidas [12, 11, 11, 12, 10] y conserva las 4 originales al inicio de cada bloque', () => {
-    assert.equal(DRAWING_LESSONS.length, 56);
+describe('DrawingBank: catalogo de 64 laminas y 12 chips de estudio', () => {
+  it('contiene exactamente 64 lecciones distribuidas [12, 11, 11, 12, 10, 8] y conserva las 4 originales al inicio de cada bloque', () => {
+    assert.equal(DRAWING_LESSONS.length, 64);
     const expectedCounts = {
       trazos: 12,
       perspectiva: 11,
       luz: 11,
       proporcion: 12,
       composicion: 10,
+      anime: 8,
     } as const;
     const originalPrefixIds = {
       trazos: ['stroke-lines', 'stroke-parallels', 'stroke-ellipses', 'stroke-scurves'],
@@ -29,9 +33,10 @@ describe('DrawingBank: catalogo de 56 laminas y 12 chips de estudio', () => {
       luz: ['light-gradient', 'light-crosshatch', 'light-sphere', 'light-cube-shadow'],
       proporcion: ['prop-head-front', 'prop-head-profile', 'prop-mannequin', 'prop-hand-stilllife'],
       composicion: ['comp-thirds', 'comp-mirror-vase', 'comp-mandala', 'comp-quick-sketch'],
+      anime: ['anime-head-34', 'anime-eyes-expr', 'anime-hair-flow', 'anime-face-angles'],
     } as const;
 
-    const expectedBlocks = ['trazos', 'perspectiva', 'luz', 'proporcion', 'composicion'] as const;
+    const expectedBlocks = ['trazos', 'perspectiva', 'luz', 'proporcion', 'composicion', 'anime'] as const;
     assert.deepEqual(
       DRAWING_BLOCKS.map((b) => b.id),
       expectedBlocks
@@ -160,5 +165,59 @@ describe('DrawingBank: evaluateDrawingCoverage', () => {
     );
     assert.equal(miss.coveragePct, 0);
     assert.equal(miss.strokeCount, 1);
+  });
+});
+
+describe('DrawingBank: escala de valores del bloque Luz', () => {
+  it('tiene 9 pasos con cobertura creciente, grises que oscurecen y sin emojis', () => {
+    assert.equal(DRAWING_TONE_SCALE.length, 9);
+    DRAWING_TONE_SCALE.forEach((t, i) => {
+      assert.equal(t.value, i + 1);
+      assert.match(t.hex, /^#[0-9A-F]{6}$/);
+      assert.ok(t.pencil.length >= 1 && t.technique.length >= 10);
+      assert.ok(!EMOJI_RE.test(`${t.label} ${t.pencil} ${t.technique}`));
+      if (i > 0) {
+        assert.ok(t.blackPct > DRAWING_TONE_SCALE[i - 1].blackPct);
+        assert.ok(parseInt(t.hex.slice(1, 3), 16) < parseInt(DRAWING_TONE_SCALE[i - 1].hex.slice(1, 3), 16));
+      }
+    });
+    assert.equal(DRAWING_TONE_SCALE[0].blackPct, 0);
+    assert.equal(DRAWING_TONE_SCALE[8].blackPct, 100);
+    assert.equal(toneHex(0), '#F5F5F5');
+    assert.equal(toneHex(100), '#181818');
+    assert.equal(toneHex(250), toneHex(100), 'acota por encima de 100%');
+    assert.equal(toneByValue(99).value, 9);
+  });
+
+  it('todas las laminas de luz asignan un valor real 1..9 a cada zona', () => {
+    const luz = DRAWING_LESSONS.filter((l) => l.block === 'luz');
+    for (const l of luz) {
+      assert.ok(l.toneMap && l.toneMap.length >= 3, `${l.id} necesita toneMap`);
+      for (const z of l.toneMap) {
+        assert.ok(Number.isInteger(z.value) && z.value >= 1 && z.value <= 9, `${l.id}: valor ${z.value}`);
+        assert.ok(z.zone.length >= 3 && !EMOJI_RE.test(z.zone));
+      }
+    }
+    const gradient = DRAWING_LESSONS.find((l) => l.id === 'light-gradient')!;
+    assert.deepEqual(gradient.toneMap!.map((z) => toneByValue(z.value).blackPct), [0, 25, 50, 75, 100]);
+  });
+});
+
+describe('DrawingBank: bloque 6 Estilizacion y Anime', () => {
+  it('define el bloque anime con sus 8 laminas en orden y la etiqueta acordada', () => {
+    assert.deepEqual(DRAWING_BLOCKS[5], { id: 'anime', label: '6. Estilización y Anime', short: 'Anime' });
+    assert.deepEqual(
+      DRAWING_LESSONS.filter((l) => l.block === 'anime').map((l) => l.id),
+      [
+        'anime-head-34',
+        'anime-eyes-expr',
+        'anime-hair-flow',
+        'anime-face-angles',
+        'anime-chibi-prop',
+        'anime-pose-action',
+        'anime-hand-peace',
+        'anime-uniform-folds',
+      ]
+    );
   });
 });

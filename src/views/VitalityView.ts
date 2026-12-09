@@ -12,8 +12,19 @@ import {
   type QuickProteinMeal,
 } from '../data/PostureProBank';
 import { Icons } from '../icons';
+import {
+  baselineFromSamples,
+  createPostureState,
+  evaluatePostureSample,
+  isPostureTolerance,
+  POSTURE_TOLERANCE,
+  type PostureMeasure,
+  type PostureState,
+  type PostureTolerance,
+} from '../services/postureCalibrator';
 import { lifeStore } from '../state/LifeStore';
 import type { BodyZoneId, DifficultyLevel, VitalityDayLog } from '../types';
+import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 import { renderYoutubeJumpCard } from '../ui/YoutubeJumpCard';
@@ -106,7 +117,10 @@ export class VitalityView {
   private camStream: MediaStream | null = null;
   private camLoopId = 0;
   private camCanvas: HTMLCanvasElement | null = null;
-  private baseline: { yNorm: number; sizeNorm: number } | null = null;
+  /** Línea base neutra + filtro EMA; null hasta que termina la calibración de 3 s. */
+  private postureState: PostureState | null = null;
+  private calibUntilMs = 0;
+  private calibSamples: PostureMeasure[] = [];
   private lastSample: HeadSample | null = null;
   private liveStatus: PostureLiveStatus = 'idle';
   private liveReason = 'Activa la cámara local y calibra tu postura erguida.';
@@ -140,6 +154,8 @@ export class VitalityView {
     this.camActive = false;
     this.liveStatus = 'idle';
     this.lastSample = null;
+    this.calibUntilMs = 0;
+    this.calibSamples = [];
     if (this.goodAccumSec >= 15) {
       lifeStore.addVitalityUprightMinutes(this.goodAccumSec / 60);
       this.goodAccumSec = 0;
@@ -326,6 +342,7 @@ export class VitalityView {
     }
     bindDidacticBar(container, 'vitality', () => this.render(container));
     bindTutorialBanners(container);
+    bindCustomControls(container);
   }
 
   private renderBodyMapSvg(selectedZone: BodyZoneId | 'all'): string {
@@ -368,6 +385,7 @@ export class VitalityView {
     const curStep = routine.steps[this.stepIdx];
     const stepPct = Math.round(((this.stepIdx + 1) / routine.steps.length) * 100);
     const doneCount = prog.routineHistory[routine.id] ?? 0;
+    const doneToday = prog.routineDoneOn?.[routine.id] === new Date().toLocaleDateString('sv-SE');
 
     return `
       <div class="al-two-col">
@@ -418,7 +436,7 @@ export class VitalityView {
           <div class="al-study-card" style="margin-top:12px">
             <div class="al-didactic-prog-head">
               <strong>${esc(routine.title)} (${Math.round((totalSec / 60) * 10) / 10} min)</strong>
-              <span class="al-mastery-badge">${doneCount > 0 ? `Hecha ${doneCount}x` : difficultyLabel(routine.difficulty)}</span>
+              <span class="al-mastery-badge ${doneToday ? 'is-done-today' : ''}">${doneToday ? `Completada hoy ${Icons.check(12)}` : doneCount > 0 ? `Hecha ${doneCount}x` : difficultyLabel(routine.difficulty)}</span>
             </div>
             <p class="al-muted" style="margin:0;font-size:0.85rem">${esc(routine.summary)}</p>
           </div>
@@ -443,7 +461,7 @@ export class VitalityView {
             <div class="al-tool-group" style="margin-top:6px">
               <button type="button" class="al-btn al-btn-primary" id="al-vit-toggle">${this.running ? Icons.pause(14) : Icons.play(14)}<span>${this.running ? 'Pausar' : 'Iniciar paso'}</span></button>
               <button type="button" class="al-btn" id="al-vit-next-step">${this.stepIdx + 1 < routine.steps.length ? 'Siguiente paso' : 'Terminar y guardar'}</button>
-              <button type="button" class="al-btn" id="al-vit-complete-now">${Icons.check(15)}<span>Marcar hecha</span></button>
+              <button type="button" class="al-btn ${doneToday ? 'is-toggled' : ''}" id="al-vit-complete-now">${Icons.check(15)}<span>${doneToday ? 'Hecha hoy · Marcar otra vez' : 'Marcar hecha'}</span></button>
             </div>
           </div>
         </section>
@@ -523,6 +541,24 @@ export class VitalityView {
               <span>Aviso sonoro suave</span>
             </label>
           </div>
+
+          <label class="al-cam-tolerance">
+            <span>Sensibilidad del monitor</span>
+            ${renderCustomSelect({
+              id: 'al-cam-tolerance',
+              value: this.getTolerance(),
+              ariaLabel: 'Sensibilidad del monitor de postura',
+              searchable: false,
+              options: (Object.keys(POSTURE_TOLERANCE) as PostureTolerance[]).map((k) => ({
+                value: k,
+                label: POSTURE_TOLERANCE[k].label,
+              })),
+            })}
+            <small class="al-muted" id="al-cam-tolerance-hint">${esc(POSTURE_TOLERANCE[this.getTolerance()].hint)}</small>
+          </label>
+          <p class="al-muted" style="margin:6px 0 0;font-size:0.82rem">
+            Al calibrar, quédate erguido 3 segundos: se guarda tu postura neutra y el aviso solo salta si te desvías de forma sostenida (cerca de 2,5 s), no por un movimiento suelto.
+          </p>
 
           <div class="al-step-bar" style="margin-top:10px">
             <span class="al-mono-pill">Erguido esta sesión: <strong id="al-cam-session-min">${Math.floor(this.sessionUprightSec / 60)}m ${this.sessionUprightSec % 60}s</strong></span>
@@ -900,7 +936,7 @@ export class VitalityView {
       });
       this.camStream = stream;
       this.camActive = true;
-      this.baseline = null;
+      this.postureState = null;
       this.liveStatus = 'ready';
       this.liveReason = 'Siéntate erguido, mira al frente y pulsa «Calibrar postura correcta».';
       if (!this.camCanvas) {
@@ -1006,34 +1042,55 @@ export class VitalityView {
     const sample = await this.detectHeadFromVideo(vid);
     if (!sample) return;
     this.lastSample = sample;
+    const nowMs = performance.now();
 
-    if (!this.baseline) {
+    // Calibración neutra: 3 s de muestras y se guarda la mediana (un solo fotograma podía fijar mal la base).
+    if (this.calibUntilMs > 0) {
+      this.calibSamples.push({ yNorm: sample.yNorm, sizeNorm: sample.sizeNorm });
+      this.liveStatus = 'ready';
+      if (nowMs < this.calibUntilMs) {
+        this.liveReason = `Calibrando tu postura neutra: quédate quieto ${Math.ceil((this.calibUntilMs - nowMs) / 1000)} s más.`;
+      } else {
+        const base = baselineFromSamples(this.calibSamples);
+        this.calibUntilMs = 0;
+        this.calibSamples = [];
+        if (base) {
+          this.postureState = createPostureState(base);
+          this.liveStatus = 'good';
+          this.liveReason = 'Calibración guardada. Monitorizando tu postura en vivo.';
+          this.playSoftChime('reminder');
+        } else {
+          this.liveReason = 'No se vio tu rostro con estabilidad. Mira al frente con buena luz y vuelve a calibrar.';
+        }
+      }
+      this.updateMonitorDom();
+      return;
+    }
+
+    if (!this.postureState) {
       this.liveStatus = 'ready';
       this.liveReason = 'Rostro detectado. Siéntate erguido y pulsa «Calibrar postura correcta».';
       this.updateMonitorDom();
       return;
     }
 
-    const dropDelta = sample.yNorm - this.baseline.yNorm; // positive = head dropped lower
-    const sizeRatio = sample.sizeNorm / Math.max(0.08, this.baseline.sizeNorm); // >1 = leaning closer
+    const tolerance = this.getTolerance();
+    const result = evaluatePostureSample(this.postureState, sample, tolerance, nowMs);
+    this.postureState = result.state;
 
-    let nextStatus: PostureLiveStatus = 'good';
-    let nextReason = 'Postura alineada. Mantén hombros sueltos y vista al frente.';
-
-    if (dropDelta > 0.085 || sizeRatio > 1.28) {
-      nextStatus = 'bad';
-      nextReason =
-        sizeRatio > 1.28
+    if (result.status === 'bad') {
+      this.liveReason =
+        result.reason === 'close'
           ? 'Text Neck detectado: te acercaste demasiado a la pantalla. Retrocede el mentón.'
           : 'Encorvamiento detectado: tu cabeza cayó respecto a tu línea base. Alarga la columna.';
       if (this.liveSoundOn && Date.now() - this.lastChimeAt > 12000) {
         this.lastChimeAt = Date.now();
         this.playSoftChime('alert');
       }
-    } else if (dropDelta > 0.045 || sizeRatio > 1.16) {
-      nextStatus = 'warn';
-      nextReason = 'Leve inclinación: vuelve a alinear orejas sobre hombros.';
+    } else if (result.status === 'warn') {
+      this.liveReason = 'Leve inclinación sostenida: vuelve a alinear orejas sobre hombros.';
     } else {
+      this.liveReason = 'Postura alineada. Mantén hombros sueltos y vista al frente.';
       this.sessionUprightSec += 0.45;
       this.goodAccumSec += 0.45;
       if (this.goodAccumSec >= 60) {
@@ -1042,9 +1099,13 @@ export class VitalityView {
       }
     }
 
-    this.liveStatus = nextStatus;
-    this.liveReason = nextReason;
+    this.liveStatus = result.status;
     this.updateMonitorDom();
+  }
+
+  private getTolerance(): PostureTolerance {
+    const saved = lifeStore.get().progress.vitality.postureTolerance;
+    return isPostureTolerance(saved) ? saved : 'normal';
   }
 
   private updateMonitorDom(): void {
@@ -1064,7 +1125,9 @@ export class VitalityView {
               ? 'Aviso leve · Reajusta cabeza/hombros'
               : this.liveStatus === 'bad'
                 ? 'Alerta postural · Te encorvaste o acercaste'
-                : 'Cámara lista · Falta calibrar';
+                : this.calibUntilMs > 0
+                  ? 'Calibrando postura neutra'
+                  : 'Cámara lista · Falta calibrar';
       }
       const reason = banner.querySelector('#al-posture-live-reason');
       if (reason) reason.textContent = this.liveReason;
@@ -1197,21 +1260,23 @@ export class VitalityView {
     container.querySelector('#al-cam-toggle')?.addEventListener('click', () => {
       void this.toggleCamera();
     });
-    container.querySelector('#al-cam-calibrate')?.addEventListener('click', async () => {
-      const vid = container.querySelector<HTMLVideoElement>('#al-posture-video');
-      if (vid && !this.lastSample) {
-        this.lastSample = await this.detectHeadFromVideo(vid);
-      }
-      if (this.lastSample) {
-        this.baseline = { yNorm: this.lastSample.yNorm, sizeNorm: this.lastSample.sizeNorm };
-        this.liveStatus = 'good';
-        this.liveReason = 'Calibración guardada. Monitorizando tu postura en vivo.';
-        this.playSoftChime('reminder');
-        this.updateMonitorDom();
-      } else {
-        this.liveReason = 'Espera 1 segundo a que la cámara estabilice la imagen e intenta calibrar de nuevo.';
-        this.updateMonitorDom();
-      }
+    container.querySelector('#al-cam-calibrate')?.addEventListener('click', () => {
+      if (!this.camActive) return;
+      this.postureState = null;
+      this.calibSamples = [];
+      this.calibUntilMs = performance.now() + 3000;
+      this.liveStatus = 'ready';
+      this.liveReason = 'Siéntate erguido, mira al frente y quédate quieto 3 segundos.';
+      this.updateMonitorDom();
+    });
+    container.querySelector('#al-cam-tolerance')?.addEventListener('change', (e) => {
+      const next = (e.target as HTMLInputElement).value;
+      if (!isPostureTolerance(next)) return;
+      lifeStore.updateProgress('vitality', { postureTolerance: next });
+      // La base se conserva; solo cambian los umbrales y el filtro vuelve a empezar desde "sin desvío".
+      if (this.postureState) this.postureState = createPostureState(this.postureState.baseline);
+      const hint = container.querySelector('#al-cam-tolerance-hint');
+      if (hint) hint.textContent = POSTURE_TOLERANCE[next].hint;
     });
     container.querySelector<HTMLInputElement>('#al-cam-sound')?.addEventListener('change', (e) => {
       this.liveSoundOn = (e.target as HTMLInputElement).checked;

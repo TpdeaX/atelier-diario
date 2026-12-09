@@ -1,5 +1,23 @@
 import { STUDIO_TEMPLATES, StudioTemplateSpec } from '../data/KnowledgeBank';
 import { Icons } from '../icons';
+import {
+  blockWidthAt,
+  Corner,
+  createPageHistory,
+  getElementBounds,
+  hitTestElement,
+  isLockedElement,
+  isTemplateElement,
+  LINE_HEIGHT,
+  Measure,
+  moveBoardElement,
+  nextRotation,
+  pickElement,
+  removeTemplateElements,
+  resizeBoardElement,
+  textWrapWidth,
+  wrapCanvasLines,
+} from '../services/BoardGeometry';
 import { cloudSync } from '../services/CloudSync';
 import {
   deleteNotebook,
@@ -29,26 +47,27 @@ import {
   BoardElement,
   BoardShapeElement,
   BoardStrokeElement,
+  BoardTextElement,
   BoardTool,
   DifficultyLevel,
   NotebookDoc,
   PaperStyle,
 } from '../types';
-import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
+import { askDialog, bindCustomControls, renderCustomSelect, showToast } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
 const STUDIO_DIFF_HINTS: Record<DifficultyLevel, string> = {
   basico: 'Prioriza plantillas guiadas (Cornell y Plan de Bloque) con pasos claros.',
   intermedio: 'Combina método Feynman, mapas conceptuales y subrayado activo.',
-  avanzado: 'Tablas comparativas de trade-offs y síntesis sin releer apuntes.',
+  avanzado: 'Tablas para comparar dos opciones y resumir sin releer tus apuntes.',
 };
 
 const STUDIO_REVIEW_CHECKS = [
   { id: 'title', label: 'Definí el tema principal y objetivo de esta sesión' },
   { id: 'highlight', label: 'Resalté solo ideas clave (menos del 25% de la página)' },
   { id: 'diagram', label: 'Dibujé al menos un esquema, flecha o mapa visual' },
-  { id: 'summary', label: 'Escribí un resumen propio de 3 líneas al pie de la página' },
+  { id: 'summary', label: 'Escribí un resumen de 3 líneas con mis propias palabras al pie de la página' },
   { id: 'questions', label: 'Anoté 2 preguntas de autoevaluación para repasar mañana' },
 ];
 
@@ -57,7 +76,8 @@ const STUDIO_TUTORIALS: Record<'notebook' | 'pdf', Omit<SectionTutorialSpec, 'id
     sectionName: 'Cuaderno Digital',
     summary: 'Toma apuntes tipo tablet con pluma, resaltador, figuras, texto y hojas configurables.',
     steps: [
-      'Elige herramienta (Pluma, Resaltar, Caja, Círculo, Flecha, Texto o Borrar), color y grosor.',
+      'Elige herramienta (Seleccionar, Pluma, Resaltar, Caja, Círculo, Flecha, Texto o Borrar), color y grosor.',
+      'Con Seleccionar mueves cualquier elemento, lo redimensionas con las esquinas y lo borras con Supr.',
       'Cambia el papel entre punteado, cuadriculado, rayado o blanco según tu esquema.',
       'Añade páginas con + Hoja y navega con las flechas; todo se guarda automáticamente.',
       'Exporta tu cuaderno completo en PDF anotado o respaldo .json en un clic.',
@@ -71,6 +91,7 @@ const STUDIO_TUTORIALS: Record<'notebook' | 'pdf', Omit<SectionTutorialSpec, 'id
       'Pulsa Subir PDF para importar un archivo local o Buscar libro para convertir un clásico en PDF.',
       'Usa Resaltar para marcar ideas clave y Pluma o Texto para comentarios al margen.',
       'Cambia de página con las flechas superiores; tus trazos quedan separados por página.',
+      'Si una página sale girada, usa Rotar 90° o Voltear 180°: el giro también queda en el PDF exportado.',
       'Pulsa Exportar PDF para descargar una copia nueva con todas tus anotaciones integradas.',
     ],
     tip: 'Si activas Supabase en Nube, tus cuadernos y anotaciones se sincronizan en vivo entre dispositivos.',
@@ -86,8 +107,28 @@ const PALETTE = [
   { name: 'Cian', hex: '#22D3EE' },
 ];
 
+const SELECTION_COLOR = '#7B2CBF';
+const HANDLE_PX = 16;
+
+const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+const lockIcon = (open: boolean): string =>
+  `<svg class="al-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/>${
+    open ? '<path d="M8 11V7a4 4 0 0 1 7.5-2"/>' : '<path d="M8 11V7a4 4 0 0 1 8 0v4"/>'
+  }</svg>`;
+
 export interface StudioRenderOpts {
   onOpenCloudModal?: () => void;
+}
+
+interface DragState {
+  mode: 'move' | 'resize';
+  handle?: Corner;
+  origin: BoardElement;
+  startX: number;
+  startY: number;
+  snapped: boolean;
 }
 
 export class StudioView {
@@ -108,7 +149,14 @@ export class StudioView {
   private activeStroke: BoardStrokeElement | null = null;
   private activeShape: BoardShapeElement | null = null;
   private pendingTextPos: { x: number; y: number } | null = null;
-  private redoStack: BoardElement[] = [];
+  private editingId: string | null = null;
+
+  private selectedId: string | null = null;
+  private drag: DragState | null = null;
+  private history = createPageHistory();
+  private gestureSnap = false;
+  private layerSeq = 0;
+  private measureCtx: CanvasRenderingContext2D | null = null;
 
   private syncStatusLabel = 'Solo local (IndexedDB)';
   private pushTimer = 0;
@@ -134,9 +182,15 @@ export class StudioView {
     if (prefs.activeId) this.activeId = prefs.activeId;
     if (prefs.currentPage > 0) this.currentPage = prefs.currentPage;
 
-    await this.bootstrapDocs();
+    container.innerHTML = `<div class="al-page al-studio-page"><p class="al-muted" role="status">Cargando cuadernos...</p></div>`;
+    await this.bootstrapLocalDocs();
+    if (this.containerRef !== container) return; // el usuario ya salió del módulo
+    this.syncStatusLabel = cloudSync.isConfigured() ? `Sincronizando · ${cloudSync.getConfig().spaceCode}` : 'Solo local (IndexedDB)';
     this.paintShell(container);
+    document.addEventListener('keydown', this.onKey);
     this.setupCloudRealtime();
+    // La nube se consulta aparte: la hoja ya es usable mientras responde (o se cuelga).
+    if (cloudSync.isConfigured()) void this.pullRemote(container);
   }
 
   private saveStudioPrefs(): void {
@@ -149,26 +203,8 @@ export class StudioView {
     });
   }
 
-  private async bootstrapDocs(): Promise<void> {
+  private async bootstrapLocalDocs(): Promise<void> {
     this.docs = await listNotebooks();
-    if (cloudSync.isConfigured()) {
-      this.syncStatusLabel = `En vivo · ${cloudSync.getConfig().spaceCode}`;
-      const remote = await cloudSync.pullAllNotebooks();
-      if (remote.length > 0) {
-        const byId = new Map<string, NotebookDoc>(this.docs.map((d) => [d.id, d]));
-        for (const r of remote) {
-          const local = byId.get(r.id);
-          if (!local || r.updatedAt > local.updatedAt) {
-            byId.set(r.id, r);
-            await saveNotebook(r);
-          }
-        }
-        this.docs = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-      }
-    } else {
-      this.syncStatusLabel = 'Solo local (IndexedDB)';
-    }
-
     if (this.docs.length === 0) {
       const starter: NotebookDoc = {
         id: 'cuaderno-principal',
@@ -182,15 +218,90 @@ export class StudioView {
       await saveNotebook(starter);
       this.docs = [starter];
     }
+    this.normalizeActive();
+  }
 
+  private normalizeActive(): void {
     if (!this.activeId || !this.docs.some((d) => d.id === this.activeId)) {
       this.activeId = this.docs[0].id;
       this.currentPage = 1;
     }
   }
 
+  /** Trae los cuadernos de la nube sin bloquear la hoja; solo reemplaza lo que esté más nuevo. */
+  private async pullRemote(container: HTMLElement): Promise<void> {
+    let changed = false;
+    try {
+      const remote = await cloudSync.pullAllNotebooks();
+      if (this.containerRef !== container) return;
+      const byId = new Map<string, NotebookDoc>(this.docs.map((d) => [d.id, d]));
+      for (const r of remote) {
+        const local = byId.get(r.id);
+        if (!local || r.updatedAt > local.updatedAt) {
+          byId.set(r.id, r);
+          await saveNotebook(r);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.docs = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        this.normalizeActive();
+      }
+    } catch {
+      // Sin conexión: se sigue con lo local.
+    }
+    if (this.containerRef !== container) return;
+    this.syncStatusLabel = `En vivo · ${cloudSync.getConfig().spaceCode}`;
+    const pill = container.querySelector('#al-sync-pill span');
+    if (pill) pill.textContent = this.syncStatusLabel;
+    if (changed) this.repaintWhenIdle(container);
+  }
+
+  private isBusy(): boolean {
+    return Boolean(this.activeStroke || this.activeShape || this.drag || this.pendingTextPos || this.editingId);
+  }
+
+  private repaintWhenIdle(container: HTMLElement): void {
+    if (this.containerRef !== container) return;
+    if (this.isBusy()) {
+      window.setTimeout(() => this.repaintWhenIdle(container), 800);
+      return;
+    }
+    this.paintShell(container);
+  }
+
   private activeDoc(): NotebookDoc {
     return this.docs.find((d) => d.id === this.activeId) ?? this.docs[0];
+  }
+
+  private pageList(): BoardElement[] {
+    const doc = this.activeDoc();
+    if (!doc.pages[this.currentPage]) doc.pages[this.currentPage] = [];
+    return doc.pages[this.currentPage];
+  }
+
+  private pageKey(): string {
+    return `${this.activeId}:${this.currentPage}`;
+  }
+
+  /** Foto de la página antes de cambiarla: Deshacer vuelve exactamente a este estado. */
+  private snapshot(): void {
+    this.history.push(this.pageKey(), this.pageList());
+  }
+
+  private measure: Measure = (text, fontSize) => {
+    this.measureCtx ??= document.createElement('canvas').getContext('2d')!;
+    this.measureCtx.font = `600 ${fontSize}px Figtree, sans-serif`;
+    return this.measureCtx.measureText(text).width;
+  };
+
+  private templateElements(): BoardElement[] {
+    return this.pageList().filter(isTemplateElement);
+  }
+
+  private selectedElement(): BoardElement | null {
+    if (this.tool !== 'select' || !this.selectedId) return null;
+    return this.pageList().find((el) => el.id === this.selectedId) ?? null;
   }
 
   private setupCloudRealtime(): void {
@@ -205,24 +316,41 @@ export class StudioView {
           else this.docs.unshift(remoteDoc);
           if (this.activeId === remoteDoc.id) {
             this.redrawFg();
+            if (this.containerRef) this.syncPageUi(this.containerRef);
           } else if (this.containerRef) {
-            this.paintShell(this.containerRef);
+            this.repaintWhenIdle(this.containerRef);
           }
         }
       },
       async (deletedId) => {
         await deleteNotebook(deletedId);
         this.docs = this.docs.filter((d) => d.id !== deletedId);
-        if (this.activeId === deletedId && this.docs.length > 0) {
-          this.activeId = this.docs[0].id;
-          this.currentPage = 1;
-        }
-        if (this.containerRef) this.paintShell(this.containerRef);
+        if (this.docs.length > 0) this.normalizeActive();
+        if (this.containerRef) this.repaintWhenIdle(this.containerRef);
       }
     );
   }
 
+  private renderTplControls(): string {
+    const tpl = this.templateElements();
+    if (tpl.length === 0) return '';
+    const locked = tpl.every(isLockedElement);
+    return `
+      <div class="al-tool-group">
+        <button type="button" class="al-btn ${locked ? 'is-toggled' : ''}" id="al-tpl-lock" aria-pressed="${locked}">
+          ${lockIcon(!locked)}<span>${locked ? 'Plantilla bloqueada' : 'Plantilla desbloqueada'}</span>
+        </button>
+        <button type="button" class="al-btn" id="al-tpl-remove">${Icons.trash(14)}<span>Quitar plantilla</span></button>
+      </div>
+      <p class="al-muted al-tpl-hint">${
+        locked
+          ? 'Bloqueada: escribe y dibuja encima sin mover sus líneas. Desbloquéala para moverla con Seleccionar.'
+          : 'Desbloqueada: con Seleccionar puedes mover, redimensionar o borrar la plantilla.'
+      }</p>`;
+  }
+
   private paintShell(container: HTMLElement): void {
+    this.normalizeActive();
     const doc = this.activeDoc();
     this.currentPage = Math.max(1, Math.min(doc.pageCount, this.currentPage));
     const prog = lifeStore.get().progress.studio;
@@ -235,6 +363,7 @@ export class StudioView {
     );
     const activeTpl: StudioTemplateSpec =
       STUDIO_TEMPLATES.find((t) => t.id === prog.templateId) ?? STUDIO_TEMPLATES[0];
+    const tplControls = this.renderTplControls();
 
     container.innerHTML = `
       <div class="al-page al-studio-page">
@@ -251,7 +380,7 @@ export class StudioView {
           </div>
           <div class="al-tool-group">
             <button type="button" class="al-mono-pill ${cloudSync.isConfigured() ? 'is-synced' : ''}" id="al-sync-pill" title="Abrir centro de Supabase">
-              ${Icons.cloud(14)} <span>${this.syncStatusLabel}</span>
+              ${Icons.cloud(14)} <span>${esc(this.syncStatusLabel)}</span>
             </button>
             <button type="button" class="al-btn" id="al-btn-new-nb">${Icons.plus(15)}<span>Cuaderno</span></button>
             <button type="button" class="al-btn" id="al-btn-books">${Icons.search(15)}<span>Buscar libro</span></button>
@@ -305,6 +434,7 @@ export class StudioView {
                   ${Icons.check(15)}<span>Aplicar estructura en página ${this.currentPage}</span>
                 </button>
               </div>
+              <p class="al-muted al-tpl-hint">Si la página ya tiene una plantilla, se reemplaza; tus apuntes se conservan.</p>
             </div>
           </section>`
             : ''
@@ -314,7 +444,8 @@ export class StudioView {
           prog.mode === 'repaso'
             ? `
           <section class="al-panel" aria-label="Checklist de estudio activo">
-            <h2 style="margin:0 0 8px;font-size:1rem">Lista didáctica de calidad para «${doc.title}»</h2>
+            <h2 style="margin:0 0 4px;font-size:1rem">Lista didáctica de calidad para «${esc(doc.title)}»</h2>
+            <p class="al-muted" style="margin:0 0 8px">Marca cada paso al terminar tu sesión: así compruebas que estudiaste con método activo.</p>
             <div class="al-study-grid">
               ${STUDIO_REVIEW_CHECKS.map((item) => {
                 const checked = Boolean(prog.studyChecklist[`${doc.id}:${item.id}`]);
@@ -338,7 +469,7 @@ export class StudioView {
             <div class="al-doc-chip ${d.id === doc.id ? 'is-active' : ''}">
               <button type="button" class="al-doc-open" data-doc-id="${d.id}">
                 ${d.kind === 'pdf' ? Icons.book(14) : Icons.tablet(14)}
-                <span>${d.title}</span>
+                <span>${esc(d.title)}</span>
               </button>
               ${
                 d.id === doc.id
@@ -364,12 +495,13 @@ export class StudioView {
         <div class="al-panel al-board-shell">
           <div class="al-board-toolbar">
             <div class="al-tool-group" aria-label="Herramientas">
+              ${this.toolBtn('select', Icons.hand(15), 'Seleccionar', 'Seleccionar: mueve, redimensiona con las esquinas, doble clic edita el texto, Supr borra')}
               ${this.toolBtn('pen', Icons.pen(15), 'Pluma')}
               ${this.toolBtn('highlighter', Icons.highlighter(15), 'Resaltar')}
               ${this.toolBtn('rect', Icons.square(15), 'Caja')}
               ${this.toolBtn('circle', Icons.circle(15), 'Círculo')}
               ${this.toolBtn('arrow', Icons.arrowUpRight(15), 'Flecha')}
-              ${this.toolBtn('text', Icons.typeText(15), 'Texto')}
+              ${this.toolBtn('text', Icons.typeText(15), 'Texto', 'Texto simple: escribe un párrafo que se ajusta al ancho de la hoja')}
               ${this.toolBtn('eraser', Icons.eraser(15), 'Borrar')}
             </div>
 
@@ -416,22 +548,32 @@ export class StudioView {
               ${
                 doc.kind === 'notebook'
                   ? `<button type="button" class="al-btn" id="al-page-add">${Icons.plus(14)}<span>Hoja</span></button>`
-                  : ''
+                  : `<button type="button" class="al-btn" id="al-pdf-rot90" title="Gira esta página 90° a la derecha">${Icons.refresh(14)}<span>Rotar 90°</span></button>
+                     <button type="button" class="al-btn" id="al-pdf-rot180" title="Voltea esta página 180° si salió boca abajo">${Icons.refresh(14)}<span>Voltear 180°</span></button>`
               }
               <button type="button" class="al-btn" id="al-board-undo">${Icons.undo(14)}<span>Deshacer</span></button>
-              <button type="button" class="al-btn" id="al-board-redo" ${this.redoStack.length === 0 ? 'disabled' : ''}><span>Rehacer</span></button>
+              <button type="button" class="al-btn" id="al-board-redo" ${this.history.canRedo(this.pageKey()) ? '' : 'disabled'}><span>Rehacer</span></button>
               <button type="button" class="al-btn" id="al-board-clear">${Icons.trash(14)}<span>Limpiar</span></button>
               <button type="button" class="al-btn" id="al-export-json" title="Respaldo rápido de este cuaderno">${Icons.download(14)}<span>.json</span></button>
               <button type="button" class="al-btn al-btn-primary" id="al-export-pdf">${Icons.download(15)}<span>Exportar PDF</span></button>
             </div>
           </div>
 
+          <div class="al-tpl-controls" id="al-tpl-controls" ${tplControls ? '' : 'hidden'}>${tplControls}</div>
+
           <div class="al-board-stage-wrap">
             <div class="al-board-stage" id="al-board-stage">
               <canvas id="al-board-bg" class="al-board-canvas"></canvas>
               <canvas id="al-board-fg" class="al-board-canvas is-top"></canvas>
+              <div id="al-board-loading" class="al-board-loading is-hidden" role="status"><span class="al-spinner" aria-hidden="true"></span><span>Cargando página...</span></div>
+              <div id="al-sel-bar" class="al-sel-bar is-hidden">
+                <button type="button" class="al-btn al-btn-sm" id="al-sel-edit">${Icons.edit(13)}<span>Editar texto</span></button>
+                <button type="button" class="al-btn al-btn-sm al-btn-danger" id="al-sel-del">${Icons.trash(13)}<span>Borrar</span></button>
+              </div>
               <div id="al-text-popover" class="al-text-popover is-hidden">
-                <input type="text" id="al-text-box-input" placeholder="Escribe tu nota aquí..." />
+                <label for="al-text-box-input" class="al-text-popover-label">Texto simple</label>
+                <textarea id="al-text-box-input" rows="3" placeholder="Ej.: La fotosíntesis convierte luz en energía química"></textarea>
+                <span class="al-muted al-text-popover-hint">Se ajusta al ancho disponible. Ctrl+Enter lo fija.</span>
                 <button type="button" class="al-btn al-btn-primary" id="al-text-box-ok">Fijar</button>
                 <button type="button" class="al-btn" id="al-text-box-cancel">Cancelar</button>
               </div>
@@ -448,6 +590,7 @@ export class StudioView {
     this.fgCtx = this.fgCanvas.getContext('2d')!;
 
     this.bindEvents(container);
+    this.bindTplControls(container);
     bindCustomControls(container);
     bindDidacticBar(container, 'studio', () => this.paintShell(container));
     bindTutorialBanners(container);
@@ -463,6 +606,68 @@ export class StudioView {
       }
     });
     this.resizeObs.observe(this.stageBox);
+  }
+
+  /** Cambia de página sin rearmar la pantalla: así el render del PDF anterior se cancela de verdad. */
+  private goToPage(container: HTMLElement, page: number): void {
+    const doc = this.activeDoc();
+    const next = Math.max(1, Math.min(doc.pageCount, page));
+    if (next === this.currentPage) return;
+    this.currentPage = next;
+    this.selectedId = null;
+    this.saveStudioPrefs();
+    this.syncPageUi(container);
+    void this.renderAllLayers();
+  }
+
+  /** Refresca lo que depende de la página o del historial sin tocar el lienzo. */
+  private syncPageUi(container: HTMLElement): void {
+    const doc = this.activeDoc();
+    const label = container.querySelector('#al-page-label');
+    if (label) label.textContent = `Pág ${this.currentPage}/${doc.pageCount}`;
+    const apply = container.querySelector('#al-apply-template span');
+    if (apply) apply.textContent = `Aplicar estructura en página ${this.currentPage}`;
+    const redo = container.querySelector<HTMLButtonElement>('#al-board-redo');
+    if (redo) redo.disabled = !this.history.canRedo(this.pageKey());
+    const tpl = container.querySelector<HTMLElement>('#al-tpl-controls');
+    if (tpl) {
+      tpl.innerHTML = this.renderTplControls();
+      tpl.hidden = tpl.innerHTML.trim() === '';
+      this.bindTplControls(container);
+    }
+    this.updateSelUi();
+  }
+
+  private bindTplControls(container: HTMLElement): void {
+    container.querySelector('#al-tpl-lock')?.addEventListener('click', () => {
+      const tpl = this.templateElements();
+      if (tpl.length === 0) return;
+      const lock = !tpl.every(isLockedElement);
+      tpl.forEach((el) => {
+        el.locked = lock;
+      });
+      if (lock && tpl.some((el) => el.id === this.selectedId)) this.selectedId = null;
+      this.persistActiveDoc();
+      this.syncPageUi(container);
+      this.redrawFg();
+      showToast(lock ? 'Plantilla bloqueada' : 'Plantilla desbloqueada: ya puedes moverla con Seleccionar');
+    });
+    container.querySelector('#al-tpl-remove')?.addEventListener('click', async () => {
+      if (this.templateElements().length === 0) return;
+      const ok = await askDialog({
+        title: 'Quitar plantilla',
+        message: 'Se quitan las líneas y títulos de la plantilla de esta página. Tus apuntes se quedan. Deshacer la recupera.',
+        actions: [{ value: 'ok', label: 'Quitar plantilla', danger: true }],
+      });
+      if (!ok) return;
+      this.snapshot();
+      this.activeDoc().pages[this.currentPage] = removeTemplateElements(this.pageList());
+      this.selectedId = null;
+      this.persistActiveDoc();
+      this.syncPageUi(container);
+      this.redrawFg();
+      showToast('Plantilla quitada. Deshacer la recupera.');
+    });
   }
 
   private async importPdfBytes(bytes: ArrayBuffer, title: string, container: HTMLElement): Promise<void> {
@@ -496,8 +701,6 @@ export class StudioView {
   }
 
   private renderBooksModal(): string {
-    const esc = (s: string) =>
-      s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
     const results = this.bookResults
       .map(
         (b, i) => `
@@ -621,12 +824,17 @@ export class StudioView {
     }
   }
 
-  private toolBtn(id: BoardTool, icon: string, title: string): string {
-    return `<button type="button" class="al-btn al-tool-btn ${this.tool === id ? 'is-toggled' : ''}" data-btool="${id}" title="${title}">${icon}<span>${title}</span></button>`;
+  private toolBtn(id: BoardTool, icon: string, title: string, hint = title): string {
+    return `<button type="button" class="al-btn al-tool-btn ${this.tool === id ? 'is-toggled' : ''}" data-btool="${id}" title="${esc(hint)}">${icon}<span>${title}</span></button>`;
+  }
+
+  private setLoading(on: boolean): void {
+    this.stageBox?.querySelector('#al-board-loading')?.classList.toggle('is-hidden', !on);
   }
 
   private async renderAllLayers(): Promise<void> {
     if (!this.stageBox || !this.bgCanvas || !this.fgCanvas) return;
+    const seq = ++this.layerSeq;
     const rect = this.stageBox.getBoundingClientRect();
     const w = Math.max(280, Math.floor(rect.width || 720));
     const h = Math.round((w * BOARD_LOGICAL_H) / BOARD_LOGICAL_W);
@@ -636,7 +844,14 @@ export class StudioView {
     this.fgCanvas.height = Math.floor(h * dpr);
     this.fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    await this.renderBackground(w, h, dpr);
+    this.setLoading(this.activeDoc().kind === 'pdf');
+    try {
+      await this.renderBackground(w, h, dpr);
+    } catch {
+      // Si el PDF no abre, la hoja queda en blanco y se puede seguir anotando.
+    }
+    if (seq !== this.layerSeq) return; // otra página o tamaño tomó el relevo
+    this.setLoading(false);
     this.redrawFg();
   }
 
@@ -656,7 +871,7 @@ export class StudioView {
         }
       }
       if (pdfDoc) {
-        await renderPdfPageToCanvas(pdfDoc, this.currentPage, this.bgCanvas, w, h);
+        await renderPdfPageToCanvas(pdfDoc, this.currentPage, this.bgCanvas, w, h, doc.pageRotations?.[this.currentPage] ?? 0);
         return;
       }
     }
@@ -702,15 +917,20 @@ export class StudioView {
   }
 
   private redrawFg(): void {
+    if (!this.fgCanvas) return;
     const rect = this.fgCanvas.getBoundingClientRect();
     const w = rect.width || 720;
     const h = rect.height || 972;
     const g = this.fgCtx;
-    g.clearRect(0, 0, w, h);
+    // El buffer puede ser 1-2 px mayor que el rect CSS: se limpia entero para que no sobreviva tinta en el borde.
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.fgCanvas.width, this.fgCanvas.height);
+    g.restore();
 
     const sx = w / BOARD_LOGICAL_W;
     const sy = h / BOARD_LOGICAL_H;
-    const elements = [...(this.activeDoc().pages[this.currentPage] ?? [])];
+    const elements = [...this.pageList()];
     if (this.activeStroke) elements.push(this.activeStroke);
     if (this.activeShape) elements.push(this.activeShape);
 
@@ -767,45 +987,104 @@ export class StudioView {
         g.lineTo(x2 - head * Math.cos(ang + 0.45), y2 - head * Math.sin(ang + 0.45));
         g.stroke();
       } else if (el.type === 'text') {
-        g.fillStyle = el.color;
-        const fz = Math.max(12, Math.round(el.fontSize * sx));
-        g.font = `600 ${fz}px Figtree, sans-serif`;
-        g.textBaseline = 'top';
-        g.fillText(el.text, el.x * sx, el.y * sy);
+        this.drawWrappedText(g, el, sx, sy);
       }
       g.restore();
     }
+
+    this.drawSelection(g, sx, sy);
   }
 
-  private toLogical(e: PointerEvent): [number, number] {
+  /** Párrafo con salto de línea automático al ancho de su caja (o del margen de la hoja). */
+  private drawWrappedText(g: CanvasRenderingContext2D, el: BoardTextElement, sx: number, sy: number): void {
+    g.fillStyle = el.color;
+    const fz = Math.max(12, el.fontSize * sx);
+    g.font = `600 ${fz}px Figtree, sans-serif`;
+    g.textBaseline = 'top';
+    const lines = wrapCanvasLines(el.text, textWrapWidth(el) * sx, (s) => g.measureText(s).width);
+    lines.forEach((line, i) => g.fillText(line, el.x * sx, el.y * sy + i * fz * LINE_HEIGHT));
+  }
+
+  private cornersOf(el: BoardElement): Record<Corner, [number, number]> {
+    const b = getElementBounds(el, this.measure);
+    return { nw: [b.x1, b.y1], ne: [b.x2, b.y1], sw: [b.x1, b.y2], se: [b.x2, b.y2] };
+  }
+
+  private drawSelection(g: CanvasRenderingContext2D, sx: number, sy: number): void {
+    const el = this.selectedElement();
+    if (!el) return;
+    const c = this.cornersOf(el);
+    const x1 = c.nw[0] * sx;
+    const y1 = c.nw[1] * sy;
+    const x2 = c.se[0] * sx;
+    const y2 = c.se[1] * sy;
+    g.save();
+    g.strokeStyle = SELECTION_COLOR;
+    g.lineWidth = 1.5;
+    g.setLineDash([6, 4]);
+    g.strokeRect(x1 - 4, y1 - 4, x2 - x1 + 8, y2 - y1 + 8);
+    g.setLineDash([]);
+    g.fillStyle = '#FFFFFF';
+    for (const [hx, hy] of [
+      [x1 - 4, y1 - 4],
+      [x2 + 4, y1 - 4],
+      [x1 - 4, y2 + 4],
+      [x2 + 4, y2 + 4],
+    ]) {
+      g.fillRect(hx - 5, hy - 5, 10, 10);
+      g.strokeRect(hx - 5, hy - 5, 10, 10);
+    }
+    g.restore();
+  }
+
+  /** Muestra u oculta la barra flotante Editar/Borrar junto al elemento elegido. */
+  private updateSelUi(): void {
+    const bar = this.stageBox?.querySelector<HTMLElement>('#al-sel-bar');
+    if (!bar) return;
+    const el = this.selectedElement();
+    if (!el) {
+      bar.classList.add('is-hidden');
+      return;
+    }
+    const rect = this.fgCanvas.getBoundingClientRect();
+    const sx = rect.width / BOARD_LOGICAL_W;
+    const sy = rect.height / BOARD_LOGICAL_H;
+    const b = getElementBounds(el, this.measure);
+    bar.classList.remove('is-hidden');
+    bar.querySelector<HTMLElement>('#al-sel-edit')!.hidden = el.type !== 'text';
+    const above = b.y1 * sy - 46;
+    bar.style.top = `${above >= 4 ? above : Math.min(rect.height - 40, b.y2 * sy + 12)}px`;
+    bar.style.left = `${Math.max(4, Math.min(rect.width - bar.offsetWidth - 4, b.x1 * sx))}px`;
+  }
+
+  private toLogical(e: PointerEvent | MouseEvent): [number, number] {
     const rect = this.fgCanvas.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * BOARD_LOGICAL_W;
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * BOARD_LOGICAL_H;
     return [Math.round(x), Math.round(y)];
   }
 
-  private eraseNear(lx: number, ly: number): boolean {
-    const doc = this.activeDoc();
-    const list = doc.pages[this.currentPage] ?? [];
-    const hitDist = 34;
-    const next = list.filter((el) => {
-      if (el.type === 'stroke') {
-        return !el.points.some(([px, py]) => Math.hypot(px - lx, py - ly) < hitDist);
-      }
-      if (el.type === 'text') {
-        return Math.hypot(el.x + 40 - lx, el.y + 14 - ly) > hitDist * 1.4;
-      }
-      const minX = Math.min(el.x1, el.x2) - 18;
-      const maxX = Math.max(el.x1, el.x2) + 18;
-      const minY = Math.min(el.y1, el.y2) - 18;
-      const maxY = Math.max(el.y1, el.y2) + 18;
-      return !(lx >= minX && lx <= maxX && ly >= minY && ly <= maxY);
-    });
-    if (next.length !== list.length) {
-      doc.pages[this.currentPage] = next;
-      return true;
+  private handleAt(el: BoardElement, lx: number, ly: number): Corner | null {
+    const reach = HANDLE_PX / Math.max(0.2, this.fgCanvas.getBoundingClientRect().width / BOARD_LOGICAL_W);
+    const c = this.cornersOf(el);
+    for (const key of ['nw', 'ne', 'sw', 'se'] as Corner[]) {
+      if (Math.abs(lx - c[key][0]) <= reach && Math.abs(ly - c[key][1]) <= reach) return key;
     }
-    return false;
+    return null;
+  }
+
+  /** El borrador solo toca lo que no está bloqueado (la plantilla bloqueada se respeta). */
+  private eraseNear(lx: number, ly: number): boolean {
+    const list = this.pageList();
+    const next = list.filter((el) => !hitTestElement(el, lx, ly, false, this.measure));
+    if (next.length === list.length) return false;
+    if (!this.gestureSnap) {
+      this.snapshot();
+      this.gestureSnap = true;
+    }
+    this.activeDoc().pages[this.currentPage] = next;
+    if (this.selectedId && !next.some((el) => el.id === this.selectedId)) this.selectedId = null;
+    return true;
   }
 
   private persistActiveDoc(): void {
@@ -819,16 +1098,90 @@ export class StudioView {
     }, 350);
   }
 
+  private deleteSelected(container: HTMLElement): void {
+    const el = this.selectedElement();
+    if (!el) return;
+    this.snapshot();
+    this.activeDoc().pages[this.currentPage] = this.pageList().filter((e) => e.id !== el.id);
+    this.selectedId = null;
+    this.persistActiveDoc();
+    this.syncPageUi(container);
+    this.redrawFg();
+  }
+
+  private onKey = (e: KeyboardEvent): void => {
+    if ((e.key !== 'Delete' && e.key !== 'Backspace') || !this.containerRef) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (this.tool !== 'select' || !this.selectedElement()) return;
+    e.preventDefault();
+    this.deleteSelected(this.containerRef);
+  };
+
+  private async applyTemplate(container: HTMLElement): Promise<void> {
+    const prog = lifeStore.get().progress.studio;
+    const tpl = STUDIO_TEMPLATES.find((t) => t.id === prog.templateId) ?? STUDIO_TEMPLATES[0];
+    const doc = this.activeDoc();
+    this.snapshot();
+    const keep = removeTemplateElements(this.pageList());
+    if (doc.kind === 'notebook') doc.paper = tpl.paper;
+    const now = Date.now();
+    const lines: BoardStrokeElement[] = tpl.lines.map((l, i) => ({
+      id: `tpl-l-${now}-${i}`,
+      type: 'stroke',
+      tool: 'pen',
+      points: [
+        [l.x1, l.y1],
+        [l.x2, l.y2],
+      ],
+      color: '#2A4359',
+      width: 2.4,
+      alpha: 0.65,
+      isTemplate: true,
+      locked: true,
+    }));
+    const headings: BoardTextElement[] = tpl.headings.map((h, i) => ({
+      id: `tpl-t-${now}-${i}`,
+      type: 'text',
+      x: h.x,
+      y: h.y,
+      text: h.text,
+      color: '#166534',
+      fontSize: h.fontSize,
+      maxWidth: blockWidthAt(h.x, h.y, lines),
+      isTemplate: true,
+      locked: true,
+    }));
+    // La plantilla queda debajo de los apuntes del usuario.
+    doc.pages[this.currentPage] = [...lines, ...headings, ...keep];
+    this.selectedId = null;
+    lifeStore.updateProgress('studio', { templatesApplied: prog.templatesApplied + 1 });
+    this.persistActiveDoc();
+    this.paintShell(container);
+  }
+
+  private openTextPopover(textPop: HTMLElement, textInput: HTMLTextAreaElement, value = ''): void {
+    textPop.classList.remove('is-hidden');
+    textInput.value = value;
+    textInput.focus();
+  }
+
   private bindEvents(container: HTMLElement): void {
     container.querySelector('#al-sync-pill')?.addEventListener('click', () => {
       this.renderOpts?.onOpenCloudModal?.();
     });
 
-    container.querySelector('#al-doc-rename')?.addEventListener('click', () => {
+    container.querySelector('#al-doc-rename')?.addEventListener('click', async () => {
       const doc = this.activeDoc();
-      const nextName = window.prompt('Nuevo nombre del cuaderno o PDF:', doc.title);
-      if (nextName && nextName.trim()) {
-        doc.title = nextName.trim().slice(0, 80);
+      const res = await askDialog({
+        title: 'Renombrar',
+        message: 'Nuevo nombre del cuaderno o PDF.',
+        actions: [{ value: 'ok', label: 'Guardar nombre', primary: true }],
+        input: { value: doc.title, placeholder: 'Ej.: Apuntes de Cálculo II' },
+      });
+      const name = res?.text.trim();
+      if (name) {
+        doc.title = name.slice(0, 80);
         this.persistActiveDoc();
         this.paintShell(container);
       }
@@ -837,6 +1190,7 @@ export class StudioView {
     container.querySelectorAll<HTMLButtonElement>('[data-btool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tool = btn.dataset.btool as BoardTool;
+        if (this.tool !== 'select') this.selectedId = null;
         if (this.tool === 'highlighter' && (this.color === '#10211B' || this.color === '#2D5BFF')) {
           this.color = '#FACC15';
         }
@@ -865,32 +1219,25 @@ export class StudioView {
       void this.renderAllLayers();
     });
 
-    container.querySelector('#al-page-prev')?.addEventListener('click', () => {
-      if (this.currentPage > 1) {
-        this.currentPage -= 1;
-        this.saveStudioPrefs();
-        this.paintShell(container);
-      }
-    });
-
-    container.querySelector('#al-page-next')?.addEventListener('click', () => {
-      const doc = this.activeDoc();
-      if (this.currentPage < doc.pageCount) {
-        this.currentPage += 1;
-        this.saveStudioPrefs();
-        this.paintShell(container);
-      }
-    });
+    container.querySelector('#al-page-prev')?.addEventListener('click', () => this.goToPage(container, this.currentPage - 1));
+    container.querySelector('#al-page-next')?.addEventListener('click', () => this.goToPage(container, this.currentPage + 1));
 
     container.querySelector('#al-page-add')?.addEventListener('click', () => {
       const doc = this.activeDoc();
       doc.pageCount += 1;
       doc.pages[doc.pageCount] = [];
-      this.currentPage = doc.pageCount;
-      this.saveStudioPrefs();
       this.persistActiveDoc();
-      this.paintShell(container);
+      this.goToPage(container, doc.pageCount);
     });
+
+    const rotate = (delta: number) => {
+      const doc = this.activeDoc();
+      doc.pageRotations = { ...(doc.pageRotations ?? {}), [this.currentPage]: nextRotation(doc.pageRotations?.[this.currentPage], delta) };
+      this.persistActiveDoc();
+      void this.renderAllLayers();
+    };
+    container.querySelector('#al-pdf-rot90')?.addEventListener('click', () => rotate(90));
+    container.querySelector('#al-pdf-rot180')?.addEventListener('click', () => rotate(180));
 
     container.querySelectorAll<HTMLButtonElement>('[data-smode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -907,47 +1254,7 @@ export class StudioView {
       });
     });
 
-    container.querySelector('#al-apply-template')?.addEventListener('click', () => {
-      const prog = lifeStore.get().progress.studio;
-      const tpl = STUDIO_TEMPLATES.find((t) => t.id === prog.templateId) ?? STUDIO_TEMPLATES[0];
-      const doc = this.activeDoc();
-      if (!doc.pages[this.currentPage]) doc.pages[this.currentPage] = [];
-      if (doc.kind === 'notebook') {
-        doc.paper = tpl.paper;
-      }
-      const now = Date.now();
-      for (let i = 0; i < tpl.lines.length; i++) {
-        const l = tpl.lines[i];
-        doc.pages[this.currentPage].push({
-          id: `tpl-l-${now}-${i}`,
-          type: 'stroke',
-          tool: 'pen',
-          points: [
-            [l.x1, l.y1],
-            [l.x2, l.y2],
-          ],
-          color: '#2A4359',
-          width: 2.4,
-          alpha: 0.65,
-        });
-      }
-      for (let i = 0; i < tpl.headings.length; i++) {
-        const h = tpl.headings[i];
-        doc.pages[this.currentPage].push({
-          id: `tpl-t-${now}-${i}`,
-          type: 'text',
-          x: h.x,
-          y: h.y,
-          text: h.text,
-          color: '#166534',
-          fontSize: h.fontSize,
-        });
-      }
-      this.redoStack = [];
-      lifeStore.updateProgress('studio', { templatesApplied: prog.templatesApplied + 1 });
-      this.persistActiveDoc();
-      this.paintShell(container);
-    });
+    container.querySelector('#al-apply-template')?.addEventListener('click', () => void this.applyTemplate(container));
 
     container.querySelectorAll<HTMLButtonElement>('[data-scheck]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -962,31 +1269,40 @@ export class StudioView {
     });
 
     container.querySelector('#al-board-undo')?.addEventListener('click', () => {
-      const doc = this.activeDoc();
-      const arr = doc.pages[this.currentPage] ?? [];
-      if (arr.length > 0) {
-        const popped = arr.pop();
-        if (popped) this.redoStack.push(popped);
-        this.persistActiveDoc();
-        this.paintShell(container);
-      }
+      const prev = this.history.undo(this.pageKey(), this.pageList());
+      if (!prev) return showToast('No hay nada que deshacer en esta página');
+      this.activeDoc().pages[this.currentPage] = prev;
+      this.selectedId = null;
+      this.persistActiveDoc();
+      this.syncPageUi(container);
+      this.redrawFg();
     });
 
     container.querySelector('#al-board-redo')?.addEventListener('click', () => {
-      const next = this.redoStack.pop();
+      const next = this.history.redo(this.pageKey(), this.pageList());
       if (!next) return;
-      const doc = this.activeDoc();
-      if (!doc.pages[this.currentPage]) doc.pages[this.currentPage] = [];
-      doc.pages[this.currentPage].push(next);
+      this.activeDoc().pages[this.currentPage] = next;
+      this.selectedId = null;
       this.persistActiveDoc();
-      this.paintShell(container);
+      this.syncPageUi(container);
+      this.redrawFg();
     });
 
-    container.querySelector('#al-board-clear')?.addEventListener('click', () => {
-      const doc = this.activeDoc();
-      doc.pages[this.currentPage] = [];
+    container.querySelector('#al-board-clear')?.addEventListener('click', async () => {
+      if (this.pageList().length === 0) return showToast('Esta página ya está vacía');
+      const ok = await askDialog({
+        title: 'Limpiar página',
+        message: '¿Limpiar anotaciones de esta página? Se borran trazos, figuras, textos y plantilla. Deshacer lo recupera.',
+        actions: [{ value: 'ok', label: 'Limpiar página', danger: true }],
+      });
+      if (!ok) return;
+      this.snapshot();
+      this.activeDoc().pages[this.currentPage] = [];
+      this.selectedId = null;
       this.persistActiveDoc();
+      this.syncPageUi(container);
       this.redrawFg();
+      showToast('Página limpia. Deshacer la recupera.');
     });
 
     container.querySelector('#al-export-json')?.addEventListener('click', () => {
@@ -1017,6 +1333,7 @@ export class StudioView {
       btn.addEventListener('click', () => {
         this.activeId = btn.dataset.docId!;
         this.currentPage = 1;
+        this.selectedId = null;
         this.saveStudioPrefs();
         this.paintShell(container);
       });
@@ -1025,6 +1342,13 @@ export class StudioView {
     container.querySelectorAll<HTMLButtonElement>('[data-del-doc]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.delDoc!;
+        const target = this.docs.find((d) => d.id === id);
+        const ok = await askDialog({
+          title: 'Eliminar documento',
+          message: `¿Eliminar «${target?.title ?? 'este documento'}»? Se borra de este dispositivo y de la nube.`,
+          actions: [{ value: 'ok', label: 'Eliminar', danger: true }],
+        });
+        if (!ok) return;
         await deleteNotebook(id);
         void cloudSync.deleteRemoteNotebook(id);
         this.docs = this.docs.filter((d) => d.id !== id);
@@ -1067,18 +1391,22 @@ export class StudioView {
     this.bindBookSearch(container);
 
     const textPop = container.querySelector<HTMLDivElement>('#al-text-popover')!;
-    const textInput = container.querySelector<HTMLInputElement>('#al-text-box-input')!;
+    const textInput = container.querySelector<HTMLTextAreaElement>('#al-text-box-input')!;
 
     this.fgCanvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.fgCanvas.setPointerCapture(e.pointerId);
       const [lx, ly] = this.toLogical(e);
 
+      if (this.tool === 'select') {
+        this.selectDown(lx, ly);
+        return;
+      }
+
       if (this.tool === 'text') {
         this.pendingTextPos = { x: lx, y: ly };
-        textPop.classList.remove('is-hidden');
-        textInput.value = '';
-        textInput.focus();
+        this.editingId = null;
+        this.openTextPopover(textPop, textInput);
         return;
       }
 
@@ -1119,8 +1447,13 @@ export class StudioView {
     });
 
     this.fgCanvas.addEventListener('pointermove', (e) => {
-      if (!this.activeStroke && !this.activeShape && !(this.tool === 'eraser' && e.buttons === 1)) return;
       const [lx, ly] = this.toLogical(e);
+      if (this.tool === 'select') {
+        if (this.drag) this.selectMove(lx, ly);
+        else this.hoverCursor(lx, ly);
+        return;
+      }
+      if (!this.activeStroke && !this.activeShape && !(this.tool === 'eraser' && e.buttons === 1)) return;
       if (this.tool === 'eraser' && e.buttons === 1) {
         if (this.eraseNear(lx, ly)) {
           this.persistActiveDoc();
@@ -1139,22 +1472,31 @@ export class StudioView {
     });
 
     const commitDraw = () => {
-      const doc = this.activeDoc();
-      if (!doc.pages[this.currentPage]) doc.pages[this.currentPage] = [];
+      this.gestureSnap = false;
+      if (this.drag) {
+        if (this.drag.snapped) this.persistActiveDoc();
+        this.drag = null;
+        this.updateSelUi();
+        return;
+      }
 
       if (this.activeStroke) {
         if (this.activeStroke.points.length === 1) {
           const [px, py] = this.activeStroke.points[0];
           this.activeStroke.points.push([px + 1, py + 1]);
         }
-        doc.pages[this.currentPage].push(this.activeStroke);
+        this.snapshot();
+        this.pageList().push(this.activeStroke);
         this.activeStroke = null;
         this.persistActiveDoc();
+        this.syncPageUi(container);
         this.redrawFg();
       } else if (this.activeShape) {
         if (Math.hypot(this.activeShape.x2 - this.activeShape.x1, this.activeShape.y2 - this.activeShape.y1) > 8) {
-          doc.pages[this.currentPage].push(this.activeShape);
+          this.snapshot();
+          this.pageList().push(this.activeShape);
           this.persistActiveDoc();
+          this.syncPageUi(container);
         }
         this.activeShape = null;
         this.redrawFg();
@@ -1163,33 +1505,133 @@ export class StudioView {
     this.fgCanvas.addEventListener('pointerup', commitDraw);
     this.fgCanvas.addEventListener('pointercancel', commitDraw);
 
-    container.querySelector('#al-text-box-ok')?.addEventListener('click', () => {
+    this.fgCanvas.addEventListener('dblclick', (e) => {
+      if (this.tool !== 'select') return;
+      const [lx, ly] = this.toLogical(e);
+      const hit = pickElement(this.pageList(), lx, ly, this.measure);
+      if (!hit || hit.type !== 'text') return;
+      if (isLockedElement(hit)) return showToast('La plantilla está bloqueada. Desbloquéala para editar sus títulos.');
+      this.selectedId = hit.id;
+      this.editingId = hit.id;
+      this.pendingTextPos = null;
+      this.openTextPopover(textPop, textInput, hit.text);
+      this.redrawFg();
+    });
+
+    container.querySelector('#al-sel-del')?.addEventListener('click', () => this.deleteSelected(container));
+    container.querySelector('#al-sel-edit')?.addEventListener('click', () => {
+      const el = this.selectedElement();
+      if (!el || el.type !== 'text') return;
+      this.editingId = el.id;
+      this.pendingTextPos = null;
+      this.openTextPopover(textPop, textInput, el.text);
+    });
+
+    const closeText = () => {
+      this.pendingTextPos = null;
+      this.editingId = null;
+      textPop.classList.add('is-hidden');
+    };
+    const commitText = () => {
       const txt = textInput.value.trim();
-      if (txt && this.pendingTextPos) {
-        const doc = this.activeDoc();
-        if (!doc.pages[this.currentPage]) doc.pages[this.currentPage] = [];
-        doc.pages[this.currentPage].push({
+      if (txt && this.editingId) {
+        const el = this.pageList().find((x) => x.id === this.editingId);
+        if (el && el.type === 'text' && el.text !== txt) {
+          this.snapshot();
+          el.text = txt;
+          this.persistActiveDoc();
+          this.redrawFg();
+          this.updateSelUi();
+        }
+      } else if (txt && this.pendingTextPos) {
+        const { x, y } = this.pendingTextPos;
+        const room = blockWidthAt(x, y, this.pageList());
+        this.snapshot();
+        this.pageList().push({
           id: `tx-${Date.now()}`,
           type: 'text',
-          x: this.pendingTextPos.x,
-          y: this.pendingTextPos.y,
+          x,
+          y,
           text: txt,
           color: this.color,
-          fontSize: 28,
+          fontSize: room < 380 ? 20 : 28,
+          maxWidth: room,
         });
         this.persistActiveDoc();
+        this.syncPageUi(container);
         this.redrawFg();
       }
-      this.pendingTextPos = null;
-      textPop.classList.add('is-hidden');
-    });
-    container.querySelector('#al-text-box-cancel')?.addEventListener('click', () => {
-      this.pendingTextPos = null;
-      textPop.classList.add('is-hidden');
+      closeText();
+    };
+    container.querySelector('#al-text-box-ok')?.addEventListener('click', commitText);
+    container.querySelector('#al-text-box-cancel')?.addEventListener('click', closeText);
+    textInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeText();
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitText();
     });
   }
 
+  private selectDown(lx: number, ly: number): void {
+    const list = this.pageList();
+    const current = this.selectedElement();
+    if (current) {
+      const handle = this.handleAt(current, lx, ly);
+      if (handle) {
+        this.drag = { mode: 'resize', handle, origin: structuredClone(current), startX: lx, startY: ly, snapped: false };
+        return;
+      }
+    }
+    const hit = pickElement(list, lx, ly, this.measure);
+    if (!hit) {
+      this.selectedId = null;
+    } else if (isLockedElement(hit)) {
+      this.selectedId = null;
+      showToast(isTemplateElement(hit) ? 'La plantilla está bloqueada. Desbloquéala para moverla.' : 'Este elemento está bloqueado.');
+    } else {
+      this.selectedId = hit.id;
+      this.drag = { mode: 'move', origin: structuredClone(hit), startX: lx, startY: ly, snapped: false };
+    }
+    this.redrawFg();
+    this.updateSelUi();
+  }
+
+  private selectMove(lx: number, ly: number): void {
+    const d = this.drag;
+    if (!d) return;
+    const dx = lx - d.startX;
+    const dy = ly - d.startY;
+    if (!d.snapped) {
+      if (Math.hypot(dx, dy) < 3) return;
+      this.snapshot();
+      d.snapped = true;
+    }
+    const next =
+      d.mode === 'move'
+        ? moveBoardElement(d.origin, dx, dy)
+        : resizeBoardElement(d.origin, d.handle!, lx, ly, this.measure);
+    const list = this.pageList();
+    const at = list.findIndex((el) => el.id === d.origin.id);
+    if (at >= 0) list[at] = next;
+    this.redrawFg();
+    this.updateSelUi();
+  }
+
+  private hoverCursor(lx: number, ly: number): void {
+    const el = this.selectedElement();
+    const handle = el ? this.handleAt(el, lx, ly) : null;
+    const over = !handle && pickElement(this.pageList(), lx, ly, this.measure);
+    this.fgCanvas.style.cursor = handle
+      ? handle === 'nw' || handle === 'se'
+        ? 'nwse-resize'
+        : 'nesw-resize'
+      : over && !isLockedElement(over)
+        ? 'move'
+        : 'default';
+  }
+
   public unmount(): void {
+    this.layerSeq += 1;
+    document.removeEventListener('keydown', this.onKey);
     this.resizeObs?.disconnect();
     this.resizeObs = null;
     cloudSync.disconnectRealtime();

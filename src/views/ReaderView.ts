@@ -1,6 +1,15 @@
 import { CLASSIC_WIKISOURCE_SUGGESTIONS, READER_COMPREHENSION_PROMPTS } from '../data/KnowledgeBank';
 import { Icons } from '../icons';
 import { cloudSync } from '../services/CloudSync';
+import {
+  buildAiPrompt,
+  checkChoiceAnswer,
+  ComprehensionKind,
+  ComprehensionQuestion,
+  evaluateOpenAnswer,
+  generateComprehensionPack,
+  parseAiQuestionsJson,
+} from '../services/ComprehensionGenerator';
 import { listNotebooks, saveNotebook, savePdfBytes } from '../services/NotebookStore';
 import {
   fetchRandomWikiSummary,
@@ -16,6 +25,7 @@ import {
 import { buildBookPdf } from '../services/PdfTools';
 import { lifeStore } from '../state/LifeStore';
 import { BoardTextElement, DifficultyLevel, NotebookDoc } from '../types';
+import { askDialog, showToast } from '../ui/CustomControls';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 import { SpeedReadingPanel } from './SpeedReadingPanel';
@@ -74,6 +84,51 @@ const READER_DIFF_HINTS: Record<DifficultyLevel, string> = {
   avanzado: 'Bloques de 6 párrafos y análisis crítico de argumentos y tesis.',
 };
 
+const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+// Preguntas ya hechas por texto: "Generar más" no las repite ni entre sesiones.
+const QUIZ_SEEN_KEY = 'atelier_reader_quiz_seen_v1';
+
+function loadSeen(title: string): Set<string> {
+  try {
+    const all = JSON.parse(localStorage.getItem(QUIZ_SEEN_KEY) ?? '{}') as Record<string, string[]>;
+    return new Set(all[title] ?? []);
+  } catch {
+    return new Set();
+  }
+}
+
+function markSeen(title: string, id: string): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(QUIZ_SEEN_KEY) ?? '{}') as Record<string, string[]>;
+    const ids = new Set(all[title] ?? []);
+    ids.add(id);
+    delete all[title];
+    all[title] = [...ids].slice(-300);
+    for (const old of Object.keys(all).slice(0, -40)) delete all[old];
+    localStorage.setItem(QUIZ_SEEN_KEY, JSON.stringify(all));
+  } catch {
+    // Sin almacenamiento solo se pierde el "no repetir" entre sesiones.
+  }
+}
+
+const QUIZ_KIND_LABEL: Record<ComprehensionKind, string> = {
+  cloze: 'Completar la idea',
+  tf: 'Verdadero o falso',
+  open_check: 'Con tus palabras',
+  order: 'Ordenar ideas',
+};
+
+interface QuizItem {
+  q: ComprehensionQuestion;
+  picked: number[];
+  typed: string;
+  checked: boolean;
+  correct: boolean;
+  score: number;
+}
+
 export interface ReaderRenderOpts {
   onOpenStudio?: () => void;
 }
@@ -98,9 +153,16 @@ export class ReaderView {
   private closureStatus = '';
   private speedPanel = new SpeedReadingPanel();
 
+  private quiz: { title: string; round: number; items: QuizItem[] } | null = null;
+  private quizStatus = '';
+  private wordPop: HTMLElement | null = null;
+  private popSeq = 0;
+
   public unmount(): void {
     this.stopRsvp();
     this.speedPanel.stopAllTimers();
+    this.wordPop?.remove();
+    this.wordPop = null;
   }
 
   private stopRsvp(): void {
@@ -243,7 +305,7 @@ export class ReaderView {
             <div class="al-panel">
               <h2>Diccionario en vivo (Wikcionario)</h2>
               <form class="al-dict-form" id="al-dict-form">
-                <input type="text" id="al-dict-input" value="${this.dictWord}" placeholder="Escribe o haz doble clic en una palabra..." />
+                <input type="text" id="al-dict-input" value="${esc(this.dictWord)}" placeholder="Ej.: ocaso, o haz doble clic en una palabra del texto" />
                 <button type="submit" class="al-btn">Definir</button>
               </form>
               <div id="al-dict-output" class="al-dict-output">
@@ -273,17 +335,17 @@ export class ReaderView {
       return '<p class="al-muted">Consejo: haz doble clic sobre cualquier palabra mientras lees para definirla al instante.</p>';
     }
     if (!this.dictResult) {
-      return `<p class="al-muted">Consultando «${this.dictWord}»...</p>`;
+      return `<p class="al-muted">Consultando «${esc(this.dictWord)}»...</p>`;
     }
     if (!this.dictResult.found) {
-      return `<p class="al-muted">No se encontró definición directa para «${this.dictWord}». Prueba en singular o infinitivo.</p>`;
+      return `<p class="al-muted">No se encontró definición directa para «${esc(this.dictWord)}». Prueba en singular o infinitivo.</p>`;
     }
     return `
       <div class="al-dict-head">
-        <strong>${this.dictWord}</strong>
+        <strong>${esc(this.dictWord)}</strong>
         <button type="button" class="al-link-btn" id="al-save-dict-word">Guardar en mi léxico</button>
       </div>
-      <ul class="al-dict-lines">${this.dictResult.lines.map((l) => `<li>${l}</li>`).join('')}</ul>
+      <ul class="al-dict-lines">${this.dictResult.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
     `;
   }
 
@@ -455,7 +517,327 @@ export class ReaderView {
       ${subHtml}
       <div class="al-article-body">${bodyHtml}</div>
       ${comprehensionHtml}
+      ${prog.mode === 'comprension' ? this.renderQuizBox() : ''}
     `;
+  }
+
+  /* ---------- Preguntas de comprensión generadas en local ---------- */
+
+  private ensureQuiz(): void {
+    const title = this.activeArticle?.title;
+    if (!title || this.quiz?.title === title) return;
+    this.quiz = { title, round: 0, items: [] };
+    this.fillQuiz(false);
+  }
+
+  /** Nueva tanda distinta de las ya hechas y de las que siguen en pantalla. */
+  private fillQuiz(more: boolean): void {
+    const art = this.activeArticle;
+    if (!art || !this.quiz) return;
+    const exclude = new Set([...loadSeen(art.title), ...this.quiz.items.map((i) => i.q.id)]);
+    this.quiz.round += 1;
+    const pack = generateComprehensionPack(art.paragraphs.join('\n\n'), this.quiz.round, 4, exclude);
+    if (pack.length > 0) {
+      this.quiz.items = pack.map((q) => ({ q, picked: [], typed: '', checked: false, correct: false, score: 0 }));
+      this.quizStatus = '';
+    } else {
+      this.quizStatus =
+        more || exclude.size > 0
+          ? 'Ya hiciste todas las preguntas que se pueden sacar de este texto. Abre otro capítulo para tener más.'
+          : 'Este texto es muy corto para generar preguntas. Abre un capítulo con más párrafos.';
+    }
+  }
+
+  private renderQuizBox(): string {
+    this.ensureQuiz();
+    const canLocalAi = typeof (window as unknown as { LanguageModel?: unknown }).LanguageModel !== 'undefined';
+    return `
+      <div class="al-study-card al-quiz-card" id="al-quiz-box">
+        <div class="al-card-head">
+          <h3 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.target(14)}</span><span>Preguntas sobre este texto</span></h3>
+        </div>
+        <div id="al-quiz-live">${this.renderQuizLive()}</div>
+        <div class="al-tool-group">
+          <button type="button" class="al-btn al-btn-primary" id="al-quiz-more">${Icons.refresh(15)}<span>Generar más preguntas</span></button>
+        </div>
+        <details class="al-quiz-ai">
+          <summary>IA gratis o script externo (opcional)</summary>
+          <p class="al-muted">Copia el prompt con el texto, pégalo en cualquier chat gratuito y pega aquí el JSON que te devuelva. No necesitas API key.</p>
+          <div class="al-tool-group">
+            <button type="button" class="al-btn al-btn-sm" id="al-quiz-copy">${Icons.copy(14)}<span>Copiar prompt + texto</span></button>
+            ${canLocalAi ? `<button type="button" class="al-btn al-btn-sm" id="al-quiz-local-ai">${Icons.sparkles(14)}<span>Generar con IA del navegador</span></button>` : ''}
+          </div>
+          <textarea id="al-quiz-json" class="al-inline-note" placeholder='Ej.: [{"type":"tf","question":"El autor nació en Sevilla.","answer":true}]'></textarea>
+          <button type="button" class="al-btn al-btn-sm" id="al-quiz-load">${Icons.check(14)}<span>Cargar preguntas pegadas</span></button>
+        </details>
+      </div>
+    `;
+  }
+
+  private renderQuizLive(): string {
+    const quiz = this.quiz;
+    if (!quiz) return '';
+    const done = loadSeen(quiz.title).size;
+    return `
+      <p class="al-muted al-quiz-help">Responde y comprueba. Llevas ${done} ${done === 1 ? 'pregunta hecha' : 'preguntas hechas'} de este texto; «Generar más preguntas» crea otras distintas.</p>
+      <div class="al-quiz-list">${quiz.items.map((it, i) => this.renderQuizItem(it, i)).join('')}</div>
+      ${this.quizStatus ? `<p class="al-muted al-quiz-status" role="status">${esc(this.quizStatus)}</p>` : ''}
+    `;
+  }
+
+  private renderQuizItem(it: QuizItem, i: number): string {
+    const { q } = it;
+    const icon = q.kind === 'open_check' ? Icons.edit(14) : q.kind === 'order' ? Icons.layers(14) : Icons.helpCircle(14);
+    let body = '';
+    let feedback = '';
+    if (q.kind === 'open_check') {
+      body = `<textarea class="al-inline-note" data-quiz-typed="${i}" placeholder="Ej.: Según el texto, ..." ${it.checked ? 'disabled' : ''}>${esc(it.typed)}</textarea>
+        ${it.checked ? '' : `<div class="al-tool-group"><button type="button" class="al-btn al-btn-sm al-btn-primary" data-quiz-check="${i}">Comprobar</button></div>`}`;
+      if (it.checked) {
+        const ev = evaluateOpenAnswer(it.typed, q.keywords);
+        feedback = `Coincidencia ${ev.score}%. ${ev.matched.length ? `Mencionaste: ${ev.matched.join(', ')}. ` : ''}${ev.missing.length ? `Te faltó: ${ev.missing.join(', ')}. ` : ''}${q.explanation}`;
+      }
+    } else {
+      body = `<div class="al-quiz-opts">${q.options
+        .map((o, k) => {
+          const pos = it.picked.indexOf(k);
+          const mark = q.kind !== 'order' && it.checked && q.answer[0] === k ? 'is-right' : '';
+          return `<button type="button" class="al-quiz-opt ${pos >= 0 ? 'is-picked' : ''} ${mark}" data-quiz-pick="${i}:${k}" ${it.checked ? 'disabled' : ''}>
+            ${q.kind === 'order' ? `<span class="al-quiz-num">${pos >= 0 ? pos + 1 : ''}</span>` : ''}<span>${esc(o)}</span></button>`;
+        })
+        .join('')}</div>
+        ${
+          q.kind === 'order' && !it.checked
+            ? `<div class="al-tool-group">
+                <button type="button" class="al-btn al-btn-sm al-btn-primary" data-quiz-check="${i}" ${it.picked.length === q.options.length ? '' : 'disabled'}>Comprobar orden</button>
+                <button type="button" class="al-btn al-btn-sm" data-quiz-reset="${i}">Reiniciar orden</button>
+              </div>`
+            : ''
+        }`;
+      if (it.checked) feedback = `${it.correct ? 'Correcto. ' : 'No es esa. '}${q.explanation}`;
+    }
+    return `
+      <div class="al-quiz-item ${it.checked ? (it.correct ? 'is-ok' : 'is-bad') : ''}">
+        <div class="al-quiz-item-head">
+          <span class="al-head-ico" aria-hidden="true">${icon}</span>
+          <strong>${i + 1}. ${QUIZ_KIND_LABEL[q.kind]}</strong>
+        </div>
+        <p class="al-quiz-prompt">${esc(q.prompt)}</p>
+        ${body}
+        ${feedback ? `<p class="al-quiz-feedback" role="status">${esc(feedback)}</p>` : ''}
+      </div>`;
+  }
+
+  private refreshQuiz(container: HTMLElement): void {
+    const live = container.querySelector<HTMLElement>('#al-quiz-live');
+    if (live) live.innerHTML = this.renderQuizLive();
+  }
+
+  private finishQuizItem(it: QuizItem): void {
+    it.checked = true;
+    if (this.quiz) markSeen(this.quiz.title, it.q.id);
+  }
+
+  private loadQuizFromAi(container: HTMLElement, raw: string): void {
+    const parsed = parseAiQuestionsJson(raw);
+    if (this.quiz && parsed.length > 0) {
+      this.quiz.items = parsed.map((q) => ({ q, picked: [], typed: '', checked: false, correct: false, score: 0 }));
+      this.quizStatus = `Se cargaron ${parsed.length} preguntas.`;
+    } else {
+      this.quizStatus = 'No pude leer preguntas en ese texto. Pega el arreglo JSON completo, como en el ejemplo.';
+    }
+    this.refreshQuiz(container);
+  }
+
+  private bindQuiz(container: HTMLElement): void {
+    const box = container.querySelector<HTMLElement>('#al-quiz-box');
+    if (!box) return;
+    const item = (n: string | undefined) => this.quiz?.items[Number(n)];
+
+    box.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const pick = target.closest<HTMLElement>('[data-quiz-pick]');
+      if (pick) {
+        const [i, k] = pick.dataset.quizPick!.split(':');
+        const it = item(i);
+        if (!it || it.checked) return;
+        const opt = Number(k);
+        if (it.q.kind === 'order') {
+          if (!it.picked.includes(opt)) it.picked.push(opt);
+        } else {
+          it.picked = [opt];
+          it.correct = checkChoiceAnswer(it.q, it.picked);
+          this.finishQuizItem(it);
+        }
+        return this.refreshQuiz(container);
+      }
+      const check = target.closest<HTMLElement>('[data-quiz-check]');
+      if (check) {
+        const it = item(check.dataset.quizCheck);
+        if (!it || it.checked) return;
+        if (it.q.kind === 'open_check') {
+          it.score = evaluateOpenAnswer(it.typed, it.q.keywords).score;
+          it.correct = it.score >= 50;
+        } else {
+          it.correct = checkChoiceAnswer(it.q, it.picked);
+        }
+        this.finishQuizItem(it);
+        return this.refreshQuiz(container);
+      }
+      const reset = target.closest<HTMLElement>('[data-quiz-reset]');
+      if (reset) {
+        const it = item(reset.dataset.quizReset);
+        if (it && !it.checked) it.picked = [];
+        return this.refreshQuiz(container);
+      }
+    });
+
+    box.addEventListener('input', (e) => {
+      const area = (e.target as HTMLElement).closest<HTMLTextAreaElement>('[data-quiz-typed]');
+      const it = area && item(area.dataset.quizTyped);
+      if (it && area) it.typed = area.value;
+    });
+
+    box.querySelector('#al-quiz-more')?.addEventListener('click', () => {
+      this.fillQuiz(true);
+      this.refreshQuiz(container);
+    });
+
+    const text = () => this.activeArticle?.paragraphs.join('\n\n') ?? '';
+    box.querySelector('#al-quiz-copy')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(buildAiPrompt(text()));
+        showToast('Prompt copiado. Pégalo en tu chat de IA y trae el JSON de vuelta.');
+      } catch {
+        showToast('No se pudo copiar. Selecciona el texto del capítulo y cópialo a mano.');
+      }
+    });
+    box.querySelector('#al-quiz-load')?.addEventListener('click', () => {
+      this.loadQuizFromAi(container, box.querySelector<HTMLTextAreaElement>('#al-quiz-json')?.value ?? '');
+    });
+    box.querySelector('#al-quiz-local-ai')?.addEventListener('click', async () => {
+      const lm = (window as unknown as { LanguageModel?: { create(): Promise<{ prompt(p: string): Promise<string>; destroy?(): void }> } }).LanguageModel;
+      if (!lm) return;
+      this.quizStatus = 'Generando con la IA del navegador...';
+      this.refreshQuiz(container);
+      try {
+        const session = await lm.create();
+        const reply = await session.prompt(buildAiPrompt(text()));
+        session.destroy?.();
+        this.loadQuizFromAi(container, reply);
+      } catch {
+        this.quizStatus = 'La IA del navegador no respondió. Usa «Generar más preguntas» o copia el prompt.';
+        this.refreshQuiz(container);
+      }
+    });
+  }
+
+  /* ---------- Popover de palabra (doble clic) ---------- */
+
+  private placeWordPop(rect: DOMRect): void {
+    const pop = this.wordPop;
+    if (!pop) return;
+    const w = pop.offsetWidth;
+    const h = pop.offsetHeight;
+    const left = Math.min(Math.max(8, rect.left + rect.width / 2 - w / 2), window.innerWidth - w - 8);
+    const below = rect.bottom + 8;
+    const top = below + h <= window.innerHeight - 8 ? below : Math.max(8, rect.top - h - 8);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  private async openWordPop(rect: DOMRect, word: string, container: HTMLElement): Promise<void> {
+    if (!this.wordPop) {
+      const el = document.createElement('div');
+      el.className = 'al-word-pop';
+      if ('showPopover' in HTMLElement.prototype) el.setAttribute('popover', 'auto');
+      document.body.appendChild(el);
+      this.wordPop = el;
+    }
+    const pop = this.wordPop;
+    const seq = ++this.popSeq;
+    const fallback = !pop.hasAttribute('popover');
+    pop.innerHTML = `<p class="al-muted">Consultando «${esc(word)}»...</p>`;
+    if (fallback) {
+      pop.classList.add('is-open');
+      document.addEventListener('pointerdown', () => pop.classList.remove('is-open'), { once: true, capture: true });
+    } else if (!pop.matches(':popover-open')) {
+      pop.showPopover();
+    }
+    this.placeWordPop(rect);
+
+    await this.runDictLookup(word, container);
+    if (seq !== this.popSeq) return; // otra palabra abrió el popover mientras consultaba
+    const res = this.dictResult;
+    const rae = `https://dle.rae.es/${encodeURIComponent(word)}`;
+    pop.innerHTML = `
+      <div class="al-word-pop-head">
+        <strong>${esc(this.dictWord || word)}</strong>
+        <button type="button" class="al-icon-btn" data-pop-close aria-label="Cerrar">×</button>
+      </div>
+      ${
+        res?.found
+          ? `<ul class="al-dict-lines">${res.lines.slice(0, 3).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+          : `<p class="al-muted">Sin definición directa en Wikcionario. Prueba en singular o infinitivo, o míralo en la RAE.</p>`
+      }
+      <div class="al-tool-group">
+        ${res?.found ? `<button type="button" class="al-btn al-btn-sm al-btn-primary" data-pop-save>Guardar en mi léxico</button>` : ''}
+        <a class="al-btn al-btn-sm" href="${rae}" target="_blank" rel="noopener">Ver en la RAE</a>
+      </div>`;
+    pop.querySelector('[data-pop-close]')?.addEventListener('click', () => (fallback ? pop.classList.remove('is-open') : pop.hidePopover()));
+    pop.querySelector<HTMLButtonElement>('[data-pop-save]')?.addEventListener('click', (e) => {
+      lifeStore.saveWord(this.dictWord, res?.lines[0] ?? 'Definición guardada');
+      (e.currentTarget as HTMLButtonElement).textContent = 'Guardada en tu léxico';
+      showToast(`«${this.dictWord}» guardada en tu léxico`);
+    });
+    this.placeWordPop(rect);
+  }
+
+  private async sendToStudio(container: HTMLElement, opts: ReaderRenderOpts | undefined, openAfter: boolean): Promise<void> {
+    if (!this.activeArticle || this.pdfBusy) return;
+    this.pdfBusy = true;
+    this.render(container, opts);
+    try {
+      const full = await fetchWikisourceFullText(this.activeArticle.title, 40);
+      const sections = full.sections.length
+        ? full.sections
+        : [{ heading: this.activeArticle.title, text: this.activeArticle.paragraphs.join('\n\n') }];
+      const { bytes, pages } = await buildBookPdf(
+        full.title || this.activeArticle.title,
+        sections,
+        'Wikisource en español · Generado para subrayar en Atelier Diario'
+      );
+      const id = `pdf-${Date.now()}`;
+      await savePdfBytes(id, bytes);
+      let storagePath: string | undefined;
+      if (cloudSync.isConfigured()) {
+        storagePath = (await cloudSync.uploadPdf(id, bytes)) ?? undefined;
+      }
+      const doc: NotebookDoc = {
+        id,
+        title: (full.title || this.activeArticle.title).slice(0, 80),
+        kind: 'pdf',
+        paper: 'pdf',
+        pageCount: pages,
+        pages: {},
+        pdfStoragePath: storagePath,
+        updatedAt: Date.now(),
+      };
+      await saveNotebook(doc);
+      lifeStore.updateModulePrefs('studio', { activeId: id, currentPage: 1 });
+      void cloudSync.pushNotebook(doc);
+      this.pdfBusy = false;
+      if (openAfter) {
+        opts?.onOpenStudio?.();
+      } else {
+        showToast(`«${doc.title}» quedó guardado en Cuaderno/PDF`);
+        this.render(container, opts);
+      }
+    } catch {
+      this.pdfBusy = false;
+      showToast('No se pudo generar el PDF. Revisa tu conexión e inténtalo de nuevo.');
+      this.render(container, opts);
+    }
   }
 
   private renderResultsStrip(container: HTMLElement, opts?: ReaderRenderOpts): void {
@@ -849,48 +1231,22 @@ export class ReaderView {
         title: this.activeArticle.title,
         excerpt: this.activeArticle.paragraphs[0]?.slice(0, 120) ?? '',
       });
+      const pct = Math.round(lifeStore.get().progress.reader.scrollByTitle[this.activeArticle.title] ?? 0);
+      showToast(`Marcador guardado en ${pct}%`);
       this.render(container, opts);
     });
 
     container.querySelector('#al-send-to-studio')?.addEventListener('click', async () => {
       if (!this.activeArticle || this.pdfBusy) return;
-      this.pdfBusy = true;
-      this.render(container, opts);
-      try {
-        const full = await fetchWikisourceFullText(this.activeArticle.title, 40);
-        const sections = full.sections.length
-          ? full.sections
-          : [{ heading: this.activeArticle.title, text: this.activeArticle.paragraphs.join('\n\n') }];
-        const { bytes, pages } = await buildBookPdf(
-          full.title || this.activeArticle.title,
-          sections,
-          'Wikisource en español · Generado para subrayar en Atelier Diario'
-        );
-        const id = `pdf-${Date.now()}`;
-        await savePdfBytes(id, bytes);
-        let storagePath: string | undefined;
-        if (cloudSync.isConfigured()) {
-          storagePath = (await cloudSync.uploadPdf(id, bytes)) ?? undefined;
-        }
-        const doc: NotebookDoc = {
-          id,
-          title: (full.title || this.activeArticle.title).slice(0, 80),
-          kind: 'pdf',
-          paper: 'pdf',
-          pageCount: pages,
-          pages: {},
-          pdfStoragePath: storagePath,
-          updatedAt: Date.now(),
-        };
-        await saveNotebook(doc);
-        lifeStore.updateModulePrefs('studio', { activeId: id, currentPage: 1 });
-        void cloudSync.pushNotebook(doc);
-        this.pdfBusy = false;
-        opts?.onOpenStudio?.();
-      } catch {
-        this.pdfBusy = false;
-        this.render(container, opts);
-      }
+      const choice = await askDialog({
+        title: 'Pasar a Cuaderno/PDF',
+        message: 'Se generará un PDF con este texto en Cuaderno/PDF para que lo subrayes.',
+        actions: [
+          { value: 'open', label: 'Abrir en Cuaderno/PDF', primary: true },
+          { value: 'stay', label: 'Guardar en segundo plano y seguir aquí' },
+        ],
+      });
+      if (choice) void this.sendToStudio(container, opts, choice.value === 'open');
     });
 
     container.querySelector('#al-dict-form')?.addEventListener('submit', (e) => {
@@ -900,12 +1256,14 @@ export class ReaderView {
     });
 
     container.querySelector('#al-book-paper')?.addEventListener('dblclick', () => {
-      const sel = window.getSelection()?.toString().trim() ?? '';
-      if (sel && !sel.includes(' ')) {
-        const inp = container.querySelector<HTMLInputElement>('#al-dict-input');
-        if (inp) inp.value = sel;
-        void this.runDictLookup(sel, container);
-      }
+      const selection = window.getSelection();
+      const word = (selection?.toString() ?? '').trim().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+      if (!selection || selection.rangeCount === 0 || !word || /\s/.test(word)) return;
+      const inp = container.querySelector<HTMLInputElement>('#al-dict-input');
+      if (inp) inp.value = word;
+      void this.openWordPop(selection.getRangeAt(0).getBoundingClientRect(), word, container);
     });
+
+    this.bindQuiz(container);
   }
 }

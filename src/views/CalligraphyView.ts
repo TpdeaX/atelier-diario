@@ -1,6 +1,8 @@
 import { Icons } from '../icons';
+import { computeLivePrecisionPct, computeVelocityWidth, pauteBand } from '../services/StrokeDynamics';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, SavedCalligraphyStroke } from '../types';
+import { showToast } from '../ui/CustomControls';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 import { renderYoutubeJumpCard } from '../ui/YoutubeJumpCard';
@@ -86,6 +88,15 @@ interface StrokePt {
   t: number;
 }
 
+function esc(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 const INK_SWATCHES = [
   { name: 'Verde Atelier', hex: '#147D58' },
   { name: 'Azul Tinta', hex: '#1D4ED8' },
@@ -157,6 +168,18 @@ export class CalligraphyView {
   private width = 720;
   private height = 340;
   private dpr = 1;
+  private showStarts = true;
+  private sheetMode = false;
+  private sheetKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private precisionRaf = 0;
+
+  public unmount(): void {
+    cancelAnimationFrame(this.precisionRaf);
+    this.precisionRaf = 0;
+    if (this.sheetKeyHandler) document.removeEventListener('keydown', this.sheetKeyHandler);
+    this.sheetKeyHandler = null;
+    this.sheetMode = false;
+  }
 
   private activeMode(): DrillMode {
     return lifeStore.get().progress.calligraphy.modeExtra ?? lifeStore.get().modulePrefs.calligraphy.mode;
@@ -247,7 +270,8 @@ export class CalligraphyView {
             <button type="button" class="al-btn" id="al-cal-prev">Anterior</button>
             <button type="button" class="al-btn" id="al-cal-next" data-cal-next>Siguiente muestra</button>
             <button type="button" class="al-btn ${prefs.showGuidelines ? 'is-toggled' : ''}" id="al-cal-guides">Renglones</button>
-            <button type="button" class="al-btn ${prefs.showSlant ? 'is-toggled' : ''}" id="al-cal-slant">Inclinación 55°</button>
+            <button type="button" class="al-btn ${prefs.showSlant ? 'is-toggled' : ''}" id="al-cal-slant" title="Dibuja diagonales a 55° respecto al renglón: es la inclinación clásica de la cursiva. Sirven de guía visual para inclinar tus letras.">Inclinación 55°</button>
+            <button type="button" class="al-btn ${this.showStarts ? 'is-toggled' : ''}" id="al-cal-starts" title="Círculos numerados donde empieza cada palabra, con la dirección del primer trazo.">Puntos de inicio</button>
             <div class="al-tool-group" aria-label="Color de tinta">
               ${INK_SWATCHES.map(
                 (s) =>
@@ -264,12 +288,18 @@ export class CalligraphyView {
           ...modeTut,
         })}
 
-        <div class="al-panel al-canvas-panel">
+        <div class="al-panel al-canvas-panel ${this.sheetMode ? 'is-sheet' : ''}">
           <div class="al-cal-sample-label">
             <span>Modelo ${sampleIdx + 1}/${list.length}:</span>
-            <strong>${currentText}</strong>
+            <strong>${esc(currentText)}</strong>
             ${currentBest > 0 ? `<span class="al-mastery-badge">Mejor: ${currentBest}%</span>` : ''}
+            <span class="al-mono-pill" id="al-cal-precision" title="Porcentaje de tu trazo que cae entre las líneas de la pauta (de la línea alta a la baja)."></span>
+            <div class="al-tool-group al-cal-sheet-actions">
+              <button type="button" class="al-btn al-btn-sm" id="al-cal-sheet" aria-pressed="${this.sheetMode}" title="Agranda el lienzo a pantalla completa, como una hoja de papel. Esc para salir.">${Icons.monitor(14)}<span>${this.sheetMode ? 'Salir de hoja' : 'Modo hoja / Pantalla completa'}</span></button>
+              <button type="button" class="al-btn al-btn-sm" id="al-cal-pdf" title="Descarga una hoja A4 con pauta y este modelo que se desvanece renglón a renglón.">${Icons.download(14)}<span>Descargar PDF para imprimir</span></button>
+            </div>
           </div>
+          ${prefs.showSlant ? `<p class="al-cal-help">Inclinación 55°: las diagonales marcan el ángulo, medido desde el renglón, al que inclinas cada letra en cursiva. Úsalas de referencia; no hace falta trazar sobre ellas.</p>` : ''}
           <canvas id="al-cal-canvas" class="al-cal-canvas"></canvas>
           <div class="al-cal-foot">
             <span id="al-cal-feedback" class="al-muted">${this.feedbackMsg}</span>
@@ -305,7 +335,9 @@ export class CalligraphyView {
     this.canvas = container.querySelector<HTMLCanvasElement>('#al-cal-canvas')!;
     this.g = this.canvas.getContext('2d')!;
     this.resizeCanvas();
+    this.canvas.style.setProperty('--cal-w', String(this.width));
     this.redraw();
+    this.updatePrecision();
     this.bindEvents(container, key, list.length);
     bindDidacticBar(container, 'calligraphy', () => this.render(container));
     bindTutorialBanners(container);
@@ -366,10 +398,12 @@ export class CalligraphyView {
     if (prefs.showSlant) {
       g.strokeStyle = guideSub;
       g.lineWidth = 1;
+      // 55° medidos desde el renglón: avance horizontal = alto / tan(55°).
+      const run = this.height / Math.tan((55 * Math.PI) / 180);
       for (let x = -120; x < this.width + 120; x += 48) {
         g.beginPath();
         g.moveTo(x, this.height);
-        g.lineTo(x + this.height * 0.52, 0);
+        g.lineTo(x + run, 0);
         g.stroke();
       }
     }
@@ -383,6 +417,8 @@ export class CalligraphyView {
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
     g.fillText(sample, this.width / 2, baseY - 2);
+
+    if (this.showStarts && diff !== 'avanzado') this.drawStartMarkers(sample, fontSize, baseY - 2, isNight);
 
     const allStrokes = this.activeStroke ? [...this.strokes, this.activeStroke] : this.strokes;
     g.strokeStyle = ink;
@@ -405,12 +441,7 @@ export class CalligraphyView {
         const curr = stroke[i];
         const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
         const dt = Math.max(1, curr.t - prev.t);
-        const speed = dist / dt;
-        const dynamicW = Math.max(
-          1.8,
-          Math.min(prefs.nibSize * 1.4, prefs.nibSize * (1.25 - speed * 0.2))
-        );
-        g.lineWidth = dynamicW;
+        g.lineWidth = computeVelocityWidth(prefs.nibSize, dist / dt);
         g.beginPath();
         g.moveTo(prev.x, prev.y);
         g.lineTo(curr.x, curr.y);
@@ -419,36 +450,133 @@ export class CalligraphyView {
     }
   }
 
+  /** Un círculo numerado al inicio de cada palabra del modelo, con flecha hacia donde sale el primer trazo. */
+  private drawStartMarkers(sample: string, fontSize: number, baseline: number, isNight: boolean): void {
+    const g = this.g;
+    const total = g.measureText(sample).width;
+    const left = this.width / 2 - total / 2;
+    const y = baseline - fontSize * 0.62;
+    const fill = isNight ? '#F59E0B' : '#B45309';
+    let n = 0;
+    for (const m of sample.matchAll(/\S+/g)) {
+      if (n >= 12) break;
+      n += 1;
+      const x = left + g.measureText(sample.slice(0, m.index)).width;
+      const down = /^[|/\\Il1]/.test(m[0]);
+      g.save();
+      g.fillStyle = fill;
+      g.strokeStyle = fill;
+      g.lineWidth = 2;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.arc(x, y, 9, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = isNight ? '#111A17' : '#FFFFFF';
+      g.font = '700 11px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(n), x, y + 0.5);
+      g.strokeStyle = fill;
+      g.beginPath();
+      if (down) {
+        g.moveTo(x, y + 12);
+        g.lineTo(x, y + 26);
+        g.lineTo(x - 4, y + 21);
+        g.moveTo(x, y + 26);
+        g.lineTo(x + 4, y + 21);
+      } else {
+        g.moveTo(x + 12, y);
+        g.lineTo(x + 26, y);
+        g.lineTo(x + 21, y - 4);
+        g.moveTo(x + 26, y);
+        g.lineTo(x + 21, y + 4);
+      }
+      g.stroke();
+      g.restore();
+    }
+  }
+
   private pointFromEvent(e: PointerEvent): StrokePt {
     const rect = this.canvas.getBoundingClientRect();
+    // El lienzo puede mostrarse más grande (modo hoja): se convierte a coordenadas lógicas.
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: (e.clientX - rect.left) * (this.width / (rect.width || this.width)),
+      y: (e.clientY - rect.top) * (this.height / (rect.height || this.height)),
       t: performance.now(),
     };
+  }
+
+  private updatePrecision(): void {
+    const el = document.getElementById('al-cal-precision');
+    if (!el) return;
+    const all = this.activeStroke ? [...this.strokes, this.activeStroke] : this.strokes;
+    const pct = computeLivePrecisionPct(all, pauteBand(lifeStore.getDifficulty('calligraphy')));
+    el.textContent = pct === null ? 'Precisión: --' : `Precisión: ${pct}%`;
+    el.classList.toggle('is-warn', pct !== null && pct < 70);
+  }
+
+  private queuePrecision(): void {
+    if (this.precisionRaf) return;
+    this.precisionRaf = requestAnimationFrame(() => {
+      this.precisionRaf = 0;
+      this.updatePrecision();
+    });
+  }
+
+  private async downloadPracticePdf(mode: DrillMode, sample: string, idx: number): Promise<void> {
+    const prefs = lifeStore.get().modulePrefs.calligraphy;
+    try {
+      const { buildCalligraphyPracticePdf } = await import('../services/CalligraphyPdf');
+      const bytes = await buildCalligraphyPracticePdf({
+        title: `Caligrafía · ${mode} ${idx + 1}`,
+        sample,
+        italic: mode === 'cursiva' || mode === 'ritmo',
+        showSlant: prefs.showSlant,
+      });
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `caligrafia-${mode}-${idx + 1}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Hoja de práctica descargada');
+    } catch {
+      showToast('No se pudo generar el PDF. Inténtalo de nuevo.');
+    }
+  }
+
+  private setSheetMode(container: HTMLElement, on: boolean): void {
+    this.sheetMode = on;
+    const panel = container.querySelector<HTMLElement>('.al-canvas-panel');
+    panel?.classList.toggle('is-sheet', on);
+    const btn = container.querySelector<HTMLElement>('#al-cal-sheet');
+    btn?.setAttribute('aria-pressed', String(on));
+    const label = btn?.querySelector('span');
+    if (label) label.textContent = on ? 'Salir de hoja' : 'Modo hoja / Pantalla completa';
+    if (this.sheetKeyHandler) document.removeEventListener('keydown', this.sheetKeyHandler);
+    this.sheetKeyHandler = null;
+    if (on) {
+      this.sheetKeyHandler = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') this.setSheetMode(container, false);
+      };
+      document.addEventListener('keydown', this.sheetKeyHandler);
+    }
   }
 
   private evaluatePractice(key: string): string {
     if (this.strokes.length === 0) {
       return 'Haz al menos un par de trazos sobre el lienzo antes de guardar.';
     }
-    const diff = lifeStore.getDifficulty('calligraphy');
-    const minY = diff === 'avanzado' ? 85 : diff === 'intermedio' ? 75 : 65;
-    const maxY = diff === 'avanzado' ? 245 : diff === 'intermedio' ? 260 : 275;
+    const zonePct = computeLivePrecisionPct(this.strokes, pauteBand(lifeStore.getDifficulty('calligraphy'))) ?? 0;
 
-    let totalPts = 0;
-    let inZone = 0;
     let minX = Infinity;
     let maxX = -Infinity;
     for (const s of this.strokes) {
       for (const p of s) {
-        totalPts += 1;
-        if (p.y >= minY && p.y <= maxY) inZone += 1;
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
       }
     }
-    const zonePct = totalPts > 0 ? Math.round((inZone / totalPts) * 100) : 0;
     const spanRatio = Math.min(1, Math.max(0, (maxX - minX) / Math.max(180, this.width * 0.55)));
     const spanPct = Math.round(spanRatio * 100);
     const finalScore = Math.round(zonePct * 0.65 + spanPct * 0.35);
@@ -484,6 +612,7 @@ export class CalligraphyView {
       if (!this.activeStroke) return;
       this.activeStroke.push(this.pointFromEvent(e));
       this.redraw();
+      this.queuePrecision();
     });
 
     const finishStroke = () => {
@@ -492,6 +621,7 @@ export class CalligraphyView {
         this.activeStroke = null;
         this.persistCurrentStrokes(key);
         this.redraw();
+        this.updatePrecision();
       }
     };
     this.canvas.addEventListener('pointerup', finishStroke);
@@ -566,12 +696,30 @@ export class CalligraphyView {
       this.strokes.pop();
       this.persistCurrentStrokes(key);
       this.redraw();
+      this.updatePrecision();
     });
 
     container.querySelector('#al-cal-clear')?.addEventListener('click', () => {
       this.strokes = [];
       this.persistCurrentStrokes(key);
       this.redraw();
+      this.updatePrecision();
+    });
+
+    container.querySelector('#al-cal-starts')?.addEventListener('click', () => {
+      this.showStarts = !this.showStarts;
+      container.querySelector('#al-cal-starts')?.classList.toggle('is-toggled', this.showStarts);
+      this.redraw();
+    });
+
+    container.querySelector('#al-cal-sheet')?.addEventListener('click', () => {
+      this.setSheetMode(container, !this.sheetMode);
+    });
+
+    container.querySelector('#al-cal-pdf')?.addEventListener('click', () => {
+      const prefs = lifeStore.get().modulePrefs.calligraphy;
+      const sample = TEMPLATES[this.activeMode()];
+      void this.downloadPracticePdf(this.activeMode(), sample[prefs.sampleIdx % sample.length], prefs.sampleIdx % sample.length);
     });
 
     container.querySelector('#al-cal-save')?.addEventListener('click', () => {

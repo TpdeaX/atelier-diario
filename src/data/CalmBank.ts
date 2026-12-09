@@ -103,6 +103,13 @@ export function breathStateAt(pattern: BreathPattern, elapsedSec: number): Breat
   return { phaseIdx: 0, phaseRemainingSec: pattern.phases[0].sec, cycles };
 }
 
+/** Como `breathStateAt`, pero los ciclos nunca pasan de la meta y avisa cuando se cumplió. */
+export function breathSession(pattern: BreathPattern, elapsedSec: number, targetCycles: number): BreathState & { done: boolean } {
+  const state = breathStateAt(pattern, elapsedSec);
+  const done = state.cycles >= targetCycles;
+  return { ...state, cycles: Math.min(state.cycles, targetCycles), done };
+}
+
 export const SOS_REASSURANCE =
   'Estás a salvo. Es una descarga temporal de adrenalina: va a bajar sola en pocos minutos. No tienes que hacer nada rápido.';
 

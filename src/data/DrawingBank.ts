@@ -1,6 +1,6 @@
 import type { DrawingGridMode, DrawingSymmetry } from '../types.ts';
 
-export type DrawingBlockId = 'trazos' | 'perspectiva' | 'luz' | 'proporcion' | 'composicion';
+export type DrawingBlockId = 'trazos' | 'perspectiva' | 'luz' | 'proporcion' | 'composicion' | 'anime';
 
 export interface DrawingPoint {
   x: number;
@@ -24,6 +24,49 @@ export interface DrawingLesson {
   recommendedGrid: DrawingGridMode;
   recommendedSymmetry?: DrawingSymmetry;
   targetCheckpoints: [number, number][];
+  /** Valor (1-9 de la escala tonal) que corresponde a cada zona de luz de la lámina. */
+  toneMap?: { zone: string; value: number }[];
+}
+
+export interface DrawingToneStep {
+  value: number;
+  label: string;
+  /** Porcentaje de cobertura de grafito sobre el papel. */
+  blackPct: number;
+  hex: string;
+  pencil: string;
+  technique: string;
+}
+
+const PAPER_GRAY = 245; // #F5: papel claro
+const GRAPHITE_GRAY = 24; // #18: grafito 8B bruñido
+
+/** Gris real para un porcentaje de cobertura: 0% deja el papel, 100% es grafito saturado. */
+export function toneHex(blackPct: number): string {
+  const pct = Math.max(0, Math.min(100, blackPct));
+  const v = Math.round(PAPER_GRAY - ((PAPER_GRAY - GRAPHITE_GRAY) * pct) / 100);
+  return `#${v.toString(16).padStart(2, '0').repeat(3).toUpperCase()}`;
+}
+
+function tone(value: number, label: string, blackPct: number, pencil: string, technique: string): DrawingToneStep {
+  return { value, label, blackPct, hex: toneHex(blackPct), pencil, technique };
+}
+
+/** Escala de 9 valores: cada paso suma unos 12 puntos de cobertura, del papel intacto al negro bruñido. */
+export const DRAWING_TONE_SCALE: DrawingToneStep[] = [
+  tone(1, 'Papel', 0, 'sin lápiz', 'Reserva el blanco del papel: no toques esta zona.'),
+  tone(2, 'Luz suave', 12, '2H', 'Trama simple muy ligera, líneas a unos 3 mm.'),
+  tone(3, 'Luz', 25, 'H', 'Trama simple a 45°, líneas a unos 2 mm.'),
+  tone(4, 'Medio tono claro', 37, 'HB', 'Trama simple más cerrada, líneas a 1 mm.'),
+  tone(5, 'Medio tono', 50, 'HB', 'Dos capas cruzadas con poca presión.'),
+  tone(6, 'Medio tono oscuro', 62, '2B', 'Dos capas cruzadas con presión media.'),
+  tone(7, 'Sombra', 75, '4B', 'Tres capas en ángulos distintos.'),
+  tone(8, 'Sombra profunda', 87, '6B', 'Cuatro capas; casi no se ve papel.'),
+  tone(9, 'Negro', 100, '8B', 'Grafito graso y bruñido: el valor más oscuro del dibujo.'),
+];
+
+export function toneByValue(value: number): DrawingToneStep {
+  return DRAWING_TONE_SCALE[Math.max(1, Math.min(DRAWING_TONE_SCALE.length, Math.round(value))) - 1];
 }
 
 export interface DrawingSwatch {
@@ -58,6 +101,7 @@ export const DRAWING_BLOCKS: DrawingBlockMeta[] = [
   { id: 'luz', label: '3. Luz y achurado', short: 'Luz' },
   { id: 'proporcion', label: '4. Proporción y figura', short: 'Proporción' },
   { id: 'composicion', label: '5. Composición y simetría', short: 'Composición' },
+  { id: 'anime', label: '6. Estilización y Anime', short: 'Anime' },
 ];
 
 export const DRAWING_SWATCHES: DrawingSwatch[] = [
@@ -680,7 +724,8 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     id: 'light-gradient',
     block: 'luz',
     title: 'Degradado tonal en 5 valores',
-    tip: 'De izquierda a derecha: aumenta densidad y presión de líneas paralelas para pasar de blanco a sombra profunda.',
+    tip: 'De izquierda a derecha cubre cada cuadro con 0%, 25%, 50%, 75% y 100% de grafito (valores 1, 3, 5, 7 y 9 de la escala): más densidad y presión en cada paso.',
+    toneMap: [{ zone: 'Cuadro 1', value: 1 }, { zone: 'Cuadro 2', value: 3 }, { zone: 'Cuadro 3', value: 5 }, { zone: 'Cuadro 4', value: 7 }, { zone: 'Cuadro 5', value: 9 }],
     recommendedGrid: 'grid',
     guideSvgPaths: [
       'M 0.10 0.30 L 0.90 0.30 L 0.90 0.70 L 0.10 0.70 Z',
@@ -709,6 +754,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Achurado cruzado de sombra',
     tip: 'Cruza una primera trama a 45° con una segunda capa en ángulo contrario. Usa menos opacidad para superponer.',
+    toneMap: [{ zone: 'Primera capa a 45°', value: 3 }, { zone: 'Segunda capa cruzada', value: 5 }, { zone: 'Zona más cerrada', value: 7 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       'M 0.16 0.22 L 0.46 0.22 L 0.46 0.78 L 0.16 0.78 Z',
@@ -735,6 +781,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Esfera iluminada y 5 zonas',
     tip: 'Foco arriba-izquierda: deja brillo limpio, sombrea el terminador curvo, deja luz reflejada en el borde inferior y proyecta la sombra.',
+    toneMap: [{ zone: 'Brillo', value: 1 }, { zone: 'Luz', value: 2 }, { zone: 'Medio tono', value: 4 }, { zone: 'Luz reflejada', value: 5 }, { zone: 'Sombra propia', value: 7 }, { zone: 'Sombra proyectada', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       ellipsePath(0.45, 0.47, 0.18, 0.30),
@@ -763,6 +810,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Cubo con luz lateral y sombra',
     tip: 'Asigna 3 valores distintos: cara superior casi blanca, cara izquierda medio tono, cara derecha sombra propia y sombra en el suelo.',
+    toneMap: [{ zone: 'Cara superior', value: 2 }, { zone: 'Cara izquierda', value: 5 }, { zone: 'Cara derecha', value: 7 }, { zone: 'Sombra en el suelo', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       'M 0.44 0.20 L 0.60 0.30 L 0.44 0.40 L 0.28 0.30 Z',
@@ -786,6 +834,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Volumen curvo en cilindro vertical',
     tip: 'Coloca la banda de sombra más oscura cerca del borde derecho sin llegar a la orilla; deja un hilo claro de luz rebotada.',
+    toneMap: [{ zone: 'Luz', value: 2 }, { zone: 'Medio tono', value: 4 }, { zone: 'Luz rebotada', value: 6 }, { zone: 'Sombra propia', value: 8 }, { zone: 'Sombra proyectada', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       ellipsePath(0.42, 0.24, 0.13, 0.055),
@@ -812,6 +861,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Cono bajo luz rasante',
     tip: 'La sombra propia en un cono converge como un triángulo desde el vértice hasta la base elíptica.',
+    toneMap: [{ zone: 'Lado iluminado', value: 2 }, { zone: 'Medio tono', value: 4 }, { zone: 'Sombra propia', value: 7 }, { zone: 'Sombra proyectada', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       'M 0.42 0.16 L 0.24 0.76',
@@ -836,6 +886,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Trama que envuelve la forma',
     tip: 'En lugar de rayar recto, curva tus líneas de sombra siguiendo el contorno circular de la vasija para dar volumen inmediato.',
+    toneMap: [{ zone: 'Zona de luz', value: 2 }, { zone: 'Trama curva media', value: 5 }, { zone: 'Trama curva oscura', value: 7 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       ellipsePath(0.5, 0.22, 0.11, 0.045),
@@ -860,6 +911,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Proyección de sombra por rayo de luz',
     tip: 'Traza rayos desde el foco hasta las esquinas superiores del bloque y únelos con líneas al suelo para hallar la sombra exacta.',
+    toneMap: [{ zone: 'Cara iluminada', value: 2 }, { zone: 'Cara en sombra', value: 7 }, { zone: 'Sombra proyectada', value: 8 }],
     recommendedGrid: 'perspective1',
     guideSvgPaths: [
       ellipsePath(0.16, 0.18, 0.025, 0.04),
@@ -882,6 +934,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Huevo en planos de luz y medio tono',
     tip: 'Divide el ovoide en cuatro islas claras antes de difuminar: brillo alto, medio tono envolvente, sombra núcleo y luz rebotada.',
+    toneMap: [{ zone: 'Brillo', value: 1 }, { zone: 'Medio tono', value: 4 }, { zone: 'Luz rebotada', value: 5 }, { zone: 'Sombra núcleo', value: 8 }, { zone: 'Sombra proyectada', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       'M 0.46 0.18 C 0.34 0.18 0.29 0.42 0.30 0.60 C 0.31 0.76 0.38 0.82 0.46 0.82 C 0.54 0.82 0.61 0.76 0.62 0.60 C 0.63 0.42 0.58 0.18 0.46 0.18 Z',
@@ -903,6 +956,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Contraluz y borde luminoso',
     tip: 'Cuando la luz viene de atrás, el interior queda oscuro y uniforme mientras el contorno brilla como un filete blanco continuo.',
+    toneMap: [{ zone: 'Borde luminoso', value: 1 }, { zone: 'Fondo', value: 5 }, { zone: 'Interior', value: 8 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       ellipsePath(0.5, 0.32, 0.09, 0.14),
@@ -927,6 +981,7 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
     block: 'luz',
     title: 'Contraste duro en superficie metálica',
     tip: 'El metal refleja el entorno con cortes abruptos de negro casi puro junto a blancos intactos sin grises suaves.',
+    toneMap: [{ zone: 'Reflejo blanco', value: 1 }, { zone: 'Reflejo gris', value: 5 }, { zone: 'Corte negro', value: 9 }],
     recommendedGrid: 'none',
     guideSvgPaths: [
       ellipsePath(0.5, 0.22, 0.14, 0.05),
@@ -1504,6 +1559,202 @@ export const DRAWING_LESSONS: DrawingLesson[] = [
       [0.76, 0.42],
       [0.5, 0.36],
       [0.5, 0.74],
+    ],
+  },
+  {
+    id: 'anime-head-34',
+    block: 'anime',
+    title: 'Cabeza anime en tres cuartos',
+    tip: 'Parte de un círculo, corta los laterales y baja la quijada en punta suave. La línea central curva marca hacia dónde mira; los ojos quedan a media altura del cráneo.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      ellipsePath(0.48, 0.38, 0.24, 0.26),
+      'M 0.30 0.50 Q 0.36 0.78 0.56 0.86 Q 0.70 0.74 0.72 0.50',
+      'M 0.54 0.14 Q 0.60 0.40 0.56 0.86',
+      'M 0.30 0.42 L 0.74 0.42',
+      'M 0.46 0.64 Q 0.54 0.68 0.62 0.64',
+    ],
+    targetCheckpoints: [
+      [0.48, 0.12],
+      [0.24, 0.38],
+      [0.72, 0.42],
+      [0.56, 0.86],
+      [0.54, 0.40],
+      [0.54, 0.66],
+    ],
+  },
+  {
+    id: 'anime-eyes-expr',
+    block: 'anime',
+    title: 'Ojos y cejas: cuatro expresiones',
+    tip: 'El ojo grande ocupa casi un tercio del ancho del rostro. Cambia solo el párpado y la ceja: arriba y curva para sorpresa, recta y baja para enojo.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      'M 0.08 0.30 Q 0.20 0.16 0.34 0.30 Q 0.20 0.40 0.08 0.30',
+      'M 0.08 0.14 Q 0.20 0.06 0.34 0.14',
+      'M 0.58 0.30 Q 0.72 0.20 0.86 0.30 Q 0.72 0.42 0.58 0.30',
+      'M 0.58 0.12 L 0.86 0.20',
+      'M 0.08 0.78 Q 0.20 0.70 0.34 0.78 Q 0.20 0.86 0.08 0.78',
+      'M 0.08 0.62 Q 0.20 0.56 0.34 0.62',
+      'M 0.58 0.78 Q 0.72 0.70 0.86 0.78',
+      'M 0.58 0.62 L 0.86 0.70',
+    ],
+    targetCheckpoints: [
+      [0.08, 0.30],
+      [0.34, 0.30],
+      [0.58, 0.30],
+      [0.86, 0.30],
+      [0.08, 0.78],
+      [0.86, 0.78],
+    ],
+  },
+  {
+    id: 'anime-hair-flow',
+    block: 'anime',
+    title: 'Mechones de pelo con flujo',
+    tip: 'Dibuja el pelo en mechones grandes, no hebra por hebra. Cada mechón nace en la raíz, se curva como una S y termina en punta; las puntas se separan en grupos de tres.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      'M 0.50 0.10 Q 0.20 0.14 0.14 0.44 Q 0.12 0.66 0.22 0.88',
+      'M 0.50 0.10 Q 0.34 0.28 0.34 0.52 Q 0.34 0.72 0.40 0.90',
+      'M 0.50 0.10 Q 0.52 0.34 0.54 0.54 Q 0.56 0.74 0.62 0.90',
+      'M 0.50 0.10 Q 0.76 0.18 0.82 0.46 Q 0.86 0.68 0.78 0.88',
+      'M 0.22 0.88 Q 0.28 0.78 0.34 0.90',
+      'M 0.62 0.90 Q 0.70 0.80 0.78 0.88',
+    ],
+    targetCheckpoints: [
+      [0.50, 0.10],
+      [0.14, 0.44],
+      [0.34, 0.52],
+      [0.54, 0.54],
+      [0.82, 0.46],
+      [0.22, 0.88],
+      [0.78, 0.88],
+    ],
+  },
+  {
+    id: 'anime-face-angles',
+    block: 'anime',
+    title: 'Rostro de frente, perfil y desde arriba',
+    tip: 'Mantén la misma línea de ojos en las tres vistas. De frente la nariz es un punto, de perfil sobresale una cuña y desde arriba la frente domina y los ojos se achatan.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      ellipsePath(0.18, 0.40, 0.11, 0.17),
+      'M 0.08 0.40 L 0.28 0.40',
+      'M 0.18 0.23 L 0.18 0.57',
+      'M 0.50 0.24 Q 0.62 0.26 0.62 0.40 L 0.66 0.48 L 0.62 0.50 Q 0.62 0.60 0.52 0.60 Q 0.40 0.54 0.40 0.40 Q 0.40 0.28 0.50 0.24',
+      'M 0.40 0.40 L 0.62 0.40',
+      ellipsePath(0.82, 0.40, 0.11, 0.17),
+      'M 0.72 0.34 L 0.92 0.34',
+      'M 0.82 0.23 L 0.82 0.57',
+    ],
+    targetCheckpoints: [
+      [0.18, 0.23],
+      [0.18, 0.57],
+      [0.66, 0.48],
+      [0.40, 0.40],
+      [0.82, 0.23],
+      [0.82, 0.57],
+    ],
+  },
+  {
+    id: 'anime-chibi-prop',
+    block: 'anime',
+    title: 'Chibi: proporción 2 cabezas',
+    tip: 'En un personaje chibi la cabeza mide casi lo mismo que el cuerpo entero. Cabeza redonda y grande, ojos bajos, torso corto y manos pequeñas redondeadas.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      ellipsePath(0.50, 0.30, 0.26, 0.22),
+      'M 0.30 0.34 L 0.70 0.34',
+      'M 0.50 0.08 L 0.50 0.52',
+      'M 0.38 0.52 L 0.62 0.52 L 0.66 0.74 L 0.34 0.74 Z',
+      'M 0.38 0.58 Q 0.26 0.64 0.28 0.72',
+      'M 0.62 0.58 Q 0.74 0.64 0.72 0.72',
+      'M 0.42 0.74 L 0.42 0.90',
+      'M 0.58 0.74 L 0.58 0.90',
+    ],
+    targetCheckpoints: [
+      [0.50, 0.08],
+      [0.24, 0.30],
+      [0.76, 0.30],
+      [0.50, 0.52],
+      [0.34, 0.74],
+      [0.66, 0.74],
+      [0.42, 0.90],
+      [0.58, 0.90],
+    ],
+  },
+  {
+    id: 'anime-pose-action',
+    block: 'anime',
+    title: 'Pose de acción con línea de gesto',
+    tip: 'Empieza por una sola curva larga de pies a cabeza: esa es la línea de gesto. Sobre ella cuelgan los hombros inclinados y las caderas en sentido contrario.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      'M 0.30 0.90 Q 0.40 0.54 0.62 0.12',
+      ellipsePath(0.64, 0.14, 0.06, 0.07),
+      'M 0.52 0.28 L 0.74 0.36',
+      'M 0.40 0.58 L 0.58 0.52',
+      'M 0.64 0.32 Q 0.84 0.30 0.90 0.18',
+      'M 0.48 0.58 Q 0.62 0.74 0.76 0.84',
+      'M 0.40 0.62 Q 0.30 0.76 0.20 0.88',
+    ],
+    targetCheckpoints: [
+      [0.30, 0.90],
+      [0.62, 0.12],
+      [0.52, 0.28],
+      [0.74, 0.36],
+      [0.40, 0.58],
+      [0.90, 0.18],
+      [0.76, 0.84],
+    ],
+  },
+  {
+    id: 'anime-hand-peace',
+    block: 'anime',
+    title: 'Mano estilizada en señal de paz',
+    tip: 'Reduce la mano a una palma cuadrada y dedos como cápsulas largas. Índice y medio en V, los otros tres doblados contra la palma; el pulgar cruza por delante.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      'M 0.36 0.60 L 0.36 0.84 L 0.62 0.84 L 0.62 0.60 Q 0.49 0.52 0.36 0.60',
+      'M 0.40 0.58 L 0.34 0.20 Q 0.38 0.14 0.42 0.20 L 0.47 0.56',
+      'M 0.52 0.56 L 0.60 0.18 Q 0.65 0.13 0.68 0.20 L 0.60 0.58',
+      ellipsePath(0.46, 0.68, 0.05, 0.04, 12),
+      'M 0.36 0.66 Q 0.24 0.64 0.20 0.54 Q 0.24 0.50 0.32 0.58',
+    ],
+    targetCheckpoints: [
+      [0.36, 0.84],
+      [0.62, 0.84],
+      [0.38, 0.17],
+      [0.64, 0.16],
+      [0.20, 0.54],
+      [0.46, 0.68],
+    ],
+  },
+  {
+    id: 'anime-uniform-folds',
+    block: 'anime',
+    title: 'Pliegues de uniforme escolar',
+    tip: 'Los pliegues nacen en los puntos de tensión: codo, cintura y rodilla. Dibuja líneas cortas que parten del punto de tensión y se abren como abanico en la dirección de la gravedad.',
+    recommendedGrid: 'none',
+    guideSvgPaths: [
+      'M 0.34 0.14 L 0.66 0.14 L 0.72 0.46 L 0.28 0.46 Z',
+      'M 0.28 0.46 L 0.72 0.46 L 0.82 0.86 L 0.18 0.86 Z',
+      'M 0.50 0.14 L 0.50 0.30',
+      'M 0.34 0.46 Q 0.30 0.66 0.26 0.84',
+      'M 0.44 0.46 Q 0.42 0.66 0.40 0.86',
+      'M 0.56 0.46 Q 0.58 0.66 0.60 0.86',
+      'M 0.66 0.46 Q 0.70 0.66 0.74 0.84',
+      'M 0.28 0.20 Q 0.18 0.34 0.20 0.46',
+    ],
+    targetCheckpoints: [
+      [0.34, 0.14],
+      [0.66, 0.14],
+      [0.28, 0.46],
+      [0.72, 0.46],
+      [0.18, 0.86],
+      [0.82, 0.86],
+      [0.50, 0.30],
     ],
   },
 ];

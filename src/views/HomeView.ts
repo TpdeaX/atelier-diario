@@ -1,10 +1,12 @@
 import { DRAWING_LESSONS } from '../data/DrawingBank';
+import { CRITICAL_CASES, WRITING_CHALLENGES } from '../data/PersonalDevBank';
 import { PHRASES_BANK, VOCABULARY_DECK } from '../data/KnowledgeBank';
 import { SINGING_SONGS } from '../data/SingingBank';
 import { Icons } from '../icons';
 import { cloudSync } from '../services/CloudSync';
 import { buildHomeCockpit } from '../services/HomeRecommendations';
 import { fetchRandomWikiSummary, WikiSummary } from '../services/OnlineApi';
+import { loadSharedRecents, SharedRecentEntry, syncSharedRecents } from '../services/SharedRecent';
 import {
   importUmbralBackupJson,
   loadUmbralSnapshot,
@@ -48,6 +50,7 @@ export class HomeView {
   private searchQuery = '';
   private lastUmbralSnap: UmbralSnapshot | null = null;
   private forceShowGuide: boolean | null = null;
+  private sharedSynced = false;
 
   private isGuideVisible(doneCount: number, totalXp: number): boolean {
     if (this.forceShowGuide !== null) return this.forceShowGuide;
@@ -112,7 +115,7 @@ export class HomeView {
       ),
       makeCard(
         'critical',
-        `${profile.progress.critical.masteredIds.length}/18 casos · ${profile.progress.critical.decisions.length} matrices`,
+        `${profile.progress.critical.masteredIds.length}/${CRITICAL_CASES.length} casos · ${profile.progress.critical.decisions.length} matrices`,
         Icons.scale,
         'Criterio'
       ),
@@ -152,7 +155,7 @@ export class HomeView {
       ),
       makeCard(
         'writing',
-        `${profile.progress.writing.completedIds.length}/9 retos · Analizador de claridad`,
+        `${profile.progress.writing.completedIds.length}/${WRITING_CHALLENGES.length} retos · Analizador de claridad`,
         Icons.feather,
         'Síntesis'
       ),
@@ -255,7 +258,6 @@ export class HomeView {
       : `
         <div class="al-cockpit-resume">
           <strong class="al-cockpit-resume-title">Primera sesión del día</strong>
-          <p class="al-muted" style="margin:0;font-size:0.84rem">Abre un taller para empezar. Cada actividad completada guarda tu avance y suma XP.</p>
           <div class="al-tool-group" style="margin-top:8px">
             <button type="button" class="al-btn al-btn-primary" data-nav="${firstRec?.moduleId ?? 'language'}">
               ${Icons.play(14)}<span>Empezar: ${esc(firstRecTitle)}</span>
@@ -336,7 +338,6 @@ export class HomeView {
         return `
           <button type="button" class="al-dir-card ${doneToday ? 'is-done-today' : ''}" data-nav="${item.id}" data-track="${item.track}" title="${esc(item.todayRule)}">
             <div class="al-mod-head">
-              <span class="al-track-pill">${esc(item.trackLabel)}</span>
               <span class="al-mod-icon-box" aria-hidden="true">${item.icon(16)}</span>
             </div>
             <div class="al-tile-title">
@@ -412,14 +413,39 @@ export class HomeView {
           </div>
         </section>
 
+        <section class="al-cockpit-grid" aria-label="Continuar y recomendaciones de Atelier">
+          <article class="al-panel al-cockpit-card is-active-leg">
+            <div class="al-card-head">
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.play(14)}</span><span>Donde lo dejaste</span></h2>
+            </div>
+            ${resumeHtml}
+            ${recentHtml}
+            <div id="al-shared-recent"></div>
+          </article>
+
+          <article class="al-panel al-cockpit-card">
+            <div class="al-card-head">
+              <h2 class="al-card-title-ico"><span class="al-head-ico is-warn" aria-hidden="true">${Icons.bell(14)}</span><span>Pendientes (${cockpit.pending.length})</span></h2>
+            </div>
+            <div class="al-cockpit-list">${pendingHtml}</div>
+          </article>
+
+          <article class="al-panel al-cockpit-card">
+            <div class="al-card-head">
+              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.sparkles(14)}</span><span>Recomendado ahora</span></h2>
+            </div>
+            <div class="al-cockpit-list">${recommendedHtml}</div>
+          </article>
+        </section>
+
         ${
           guideOpen
             ? `
           <section class="al-panel al-onboard-strip" aria-label="Guía rápida de inicio">
             <div class="al-onboard-head">
               <div>
-                <strong>¿Por dónde empiezo? No tienes que hacer los 17 talleres hoy</strong>
-                <p class="al-muted">Elige 1 actividad según tu tiempo. Cada taller tiene arriba un aviso de <em>«Para completar hoy»</em> que marca el hábito y suma XP al instante.</p>
+                <strong>¿Por dónde empiezo?</strong>
+                <p class="al-muted">Elige una actividad según tu tiempo. No hace falta hacer los 17 talleres.</p>
               </div>
               <button type="button" class="al-btn al-btn-sm" id="al-home-guide-dismiss">Entendido</button>
             </div>
@@ -431,33 +457,6 @@ export class HomeView {
           </section>`
             : ''
         }
-
-        <section class="al-cockpit-grid" aria-label="Continuar y recomendaciones de Atelier">
-          <article class="al-panel al-cockpit-card is-active-leg">
-            <div class="al-card-head">
-              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.play(14)}</span><span>Donde lo dejaste</span></h2>
-              <span class="al-muted" style="font-size:0.76rem">Auto-guardado</span>
-            </div>
-            ${resumeHtml}
-            ${recentHtml}
-          </article>
-
-          <article class="al-panel al-cockpit-card">
-            <div class="al-card-head">
-              <h2 class="al-card-title-ico"><span class="al-head-ico is-warn" aria-hidden="true">${Icons.bell(14)}</span><span>Pendientes (${cockpit.pending.length})</span></h2>
-              <span class="al-muted" style="font-size:0.76rem">Retoma sin perder nada</span>
-            </div>
-            <div class="al-cockpit-list">${pendingHtml}</div>
-          </article>
-
-          <article class="al-panel al-cockpit-card">
-            <div class="al-card-head">
-              <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.sparkles(14)}</span><span>Recomendado ahora</span></h2>
-              <span class="al-muted" style="font-size:0.76rem">Según tu avance</span>
-            </div>
-            <div class="al-cockpit-list">${recommendedHtml}</div>
-          </article>
-        </section>
 
         <section class="al-dir-toolbar" aria-label="Filtrar talleres de Atelier Diario">
           <div class="al-seg-tabs" role="tablist">
@@ -503,7 +502,7 @@ export class HomeView {
             <div class="al-card-head">
               <div>
                 <h2 class="al-card-title-ico"><span class="al-head-ico" aria-hidden="true">${Icons.activity(14)}</span><span>Ritmo de hoy (${doneCount}/${MODULE_ORDER.length})</span></h2>
-                <p class="al-muted" style="margin:3px 0 0;font-size:0.8rem;">Se marca automáticamente al completar una actividad dentro del taller. Toca uno para ir directo:</p>
+                <p class="al-muted" style="margin:3px 0 0;font-size:0.8rem;">Se marcan solos al completar una actividad.</p>
               </div>
               <span class="al-streak-badge al-inline-ico">${Icons.star(13)}<span>${profile.dailyStreak === 1 ? '1 día seguido' : `${profile.dailyStreak} días seguidos`}</span></span>
             </div>
@@ -637,6 +636,30 @@ export class HomeView {
       this.render(container, navigate, openModal);
     });
 
+    const sharedSlot = container.querySelector<HTMLDivElement>('#al-shared-recent')!;
+    const paintShared = (list: SharedRecentEntry[]) => {
+      // Lo de Atelier ya sale en «Recientes»; aquí solo las otras apps.
+      const others = list.filter((e) => e.app !== 'atelier').slice(0, 4);
+      const appName = { unumbral: 'UNUmbral', arena: 'OMNI ARENA', directorio: 'Directorio', atelier: 'Atelier' };
+      sharedSlot.innerHTML = others.length
+        ? `<div class="al-recent-strip" aria-label="Recientes en otras apps">
+            <span class="al-diff-caption">En otras apps:</span>
+            ${others
+              .map(
+                (e) =>
+                  `<a class="al-step-pill al-recent-pill" href="${esc(e.href)}" title="${esc(e.subtitle)}"><span>${appName[e.app]} · ${esc(e.title)}</span></a>`
+              )
+              .join('')}
+          </div>`
+        : '';
+    };
+    paintShared(loadSharedRecents());
+    // En segundo plano y una vez por sesión: un fallo de nube no bloquea ni repinta la portada.
+    if (!this.sharedSynced) {
+      this.sharedSynced = true;
+      void syncSharedRecents().then(paintShared, () => {});
+    }
+
     const wikiSlot = container.querySelector<HTMLDivElement>('#al-wiki-slot')!;
     const refreshBtn = container.querySelector<HTMLButtonElement>('#al-wiki-refresh')!;
 
@@ -647,8 +670,8 @@ export class HomeView {
         wikiSlot.innerHTML = `<p class="al-muted">${this.wikiError}</p>`;
       } else if (this.wikiCache) {
         wikiSlot.innerHTML = `
-          <div class="al-wiki-title">${this.wikiCache.title}</div>
-          <p class="al-capsule-text">${this.wikiCache.extract.slice(0, 200)}${this.wikiCache.extract.length > 200 ? '…' : ''}</p>
+          <div class="al-wiki-title">${esc(this.wikiCache.title)}</div>
+          <p class="al-capsule-text">${esc(this.wikiCache.extract.slice(0, 200))}${this.wikiCache.extract.length > 200 ? '…' : ''}</p>
         `;
       }
     };

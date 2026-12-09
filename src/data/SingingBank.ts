@@ -1565,6 +1565,96 @@ export const EAR_MELODIES: EarMelodyDef[] = [
   { id: 'm-cromatico', label: 'Bordadura cromática', difficulty: 'avanzado', patternLabel: 'Do - Si - Do - Re', offsets: [0, -1, 0, 2], hint: 'Roza un semitono abajo antes de subir.' },
 ];
 
+export interface KaraokeTrack {
+  id: string;
+  title: string;
+  artist: string;
+  /** ID insertable, verificado con oEmbed y playable_in_embed el 08/12/2026. */
+  videoId: string;
+  channel: string;
+  kind: 'karaoke' | 'referencia';
+  /** Karaoke que su autor no deja insertar: solo se abre en YouTube. */
+  externalKaraokeId?: string;
+  tip: string;
+}
+
+// Solo enlaces a YouTube: ni letras ni audio protegidos viven en el repositorio.
+export const YOUTUBE_KARAOKE_TRACKS: KaraokeTrack[] = [
+  {
+    id: 'doctorado',
+    title: 'El Doctorado',
+    artist: 'Tony Dize',
+    videoId: 'LSbeEi2ryeQ',
+    channel: 'Party Tyme Karaoke en Español',
+    kind: 'karaoke',
+    tip: 'Frases habladas y rápidas: marca las consonantes y toma aire antes del coro.',
+  },
+  {
+    id: 'snowman',
+    title: 'Snowman',
+    artist: 'Sia',
+    videoId: 'chgUArPg0ZQ',
+    channel: 'EdKara',
+    kind: 'karaoke',
+    tip: 'Si el coro queda alto, cántalo una octava abajo y mantén el aire parejo.',
+  },
+  {
+    id: 'ninachay',
+    title: 'Niñachay',
+    artist: 'William Luna',
+    videoId: 'zPLZ60KyrxU',
+    channel: 'Party Tyme Karaoke en Español',
+    kind: 'karaoke',
+    tip: 'Balada andina: liga las vocales y no cortes la nota al final de la frase.',
+  },
+  {
+    id: 'una-noche',
+    title: 'Una Noche',
+    artist: 'Tommy Portugal',
+    videoId: 'cMCJdolePHI',
+    channel: 'Tommy Portugal (concierto oficial)',
+    kind: 'referencia',
+    externalKaraokeId: 'RMbTptfKBBQ',
+    tip: 'Aquí suena con voz: sigue el ritmo y luego abre el karaoke para cantarla sin guía.',
+  },
+  {
+    id: 'contigo-peru',
+    title: 'Contigo Perú',
+    artist: 'Augusto Polo Campos',
+    videoId: '3lVMsQU4roA',
+    channel: 'Dabralke',
+    kind: 'karaoke',
+    tip: 'Vals criollo en tres tiempos: apoya el primer pulso de cada compás.',
+  },
+  {
+    id: 'mi-peru',
+    title: 'Mi Perú',
+    artist: 'Manuel Raygada',
+    videoId: 'SKbv5fnjZQI',
+    channel: 'Éxitos Karaoke',
+    kind: 'karaoke',
+    tip: 'Prepara el aire antes de las notas largas del estribillo.',
+  },
+];
+
+export function youtubeEmbedUrl(videoId: string): string {
+  return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`;
+}
+
+export function youtubeWatchUrl(videoId: string): string {
+  return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+/** Acepta un enlace de YouTube (watch, youtu.be, shorts, embed) o un ID suelto; si no, null. */
+export function parseYoutubeId(input: string): string | null {
+  const raw = input.trim();
+  if (/^[\w-]{11}$/.test(raw)) return raw;
+  const m = raw.match(
+    /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})(?![\w-])/
+  );
+  return m ? m[1] : null;
+}
+
 export function getSongDifficulty(song: GuidedSong): 'basico' | 'intermedio' | 'avanzado' {
   const midis = song.notes.map((n) => n.midi);
   const span = Math.max(...midis) - Math.min(...midis);

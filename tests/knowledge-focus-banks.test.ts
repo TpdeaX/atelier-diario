@@ -9,8 +9,11 @@ import {
 } from '../src/data/KnowledgeBank.ts';
 import {
   DICTION_DRILLS,
+  DICTION_GUIDE_CAPTIONS,
   FLASHCARDS_BANK,
   ORATORY_PROMPTS,
+  renderDictionGuideSvg,
+  type DictionGuide,
 } from '../src/data/FocusLabBank.ts';
 
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
@@ -149,5 +152,28 @@ describe('FocusLabBank: oratoria, diccion y flashcards', () => {
       assert.ok(!EMOJI_RE.test(`${fc.deck} ${fc.front} ${fc.back} ${fc.source ?? ''}`));
     }
     assert.ok(decks.size >= 7, `esperado >= 7 decks, obtuvo ${decks.size}`);
+  });
+});
+
+describe('FocusLabBank: guias animadas de diccion', () => {
+  it('lapiz, respiracion y proyeccion tienen su propio SVG y leyenda sin emojis', () => {
+    const kinds: DictionGuide[] = ['pencil', 'breath', 'projection'];
+    const svgs = new Set<string>();
+    for (const k of kinds) {
+      const svg = renderDictionGuideSvg(k);
+      assert.match(svg, /^<svg[\s\S]*<\/svg>$/);
+      assert.ok(svg.includes('aria-label='), `${k} necesita aria-label`);
+      assert.ok(!EMOJI_RE.test(svg) && !EMOJI_RE.test(DICTION_GUIDE_CAPTIONS[k]));
+      assert.ok(DICTION_GUIDE_CAPTIONS[k].length >= 40);
+      svgs.add(svg);
+    }
+    assert.equal(svgs.size, 3);
+  });
+
+  it('el ejercicio del lapiz usa la guia pencil y cada rutina con guia usa una valida', () => {
+    assert.equal(DICTION_DRILLS.find((d) => d.id === 'dd-lapiz')?.guide, 'pencil');
+    const withGuide = DICTION_DRILLS.filter((d) => d.guide);
+    assert.ok(withGuide.length >= 3);
+    for (const d of withGuide) assert.ok(d.guide! in DICTION_GUIDE_CAPTIONS, d.id);
   });
 });

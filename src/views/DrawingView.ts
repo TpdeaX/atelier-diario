@@ -3,11 +3,13 @@ import {
   DRAWING_CHALLENGES,
   DRAWING_LESSONS,
   DRAWING_SWATCHES,
+  DRAWING_TONE_SCALE,
   DRAWING_TOPIC_CHIPS,
   evaluateDrawingCoverage,
   getLessonDifficulty,
   mirrorStrokePoints,
   parseNormalizedPathCommands,
+  toneByValue,
   type DrawingBlockId,
   type DrawingChallenge,
   type DrawingLesson,
@@ -33,7 +35,7 @@ const DRAWING_DIFF_HINTS: Record<DifficultyLevel, string> = {
   avanzado: 'Guía muy tenue sin puntos visibles; exige ojo y pulso propios.',
 };
 
-type DrawingTool = 'pencil' | 'ruler' | 'eraser';
+type DrawingTool = 'pencil' | 'ruler' | 'shader' | 'eraser';
 type RefViewMode = 'side' | 'trace' | 'off';
 type RefImgStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -59,6 +61,22 @@ interface CanvasStroke {
 }
 
 const MAX_UNDO_STEPS = 30;
+
+// Blanco y negro real: el contraste alto aplasta los grises medios para que el contorno se lea sobre cualquier foto.
+const HIGH_CONTRAST_FILTER = 'grayscale(1) contrast(3.2) brightness(1.08)';
+
+const SYMMETRY_HINTS: Record<DrawingSymmetry, string> = {
+  none: 'Cada trazo se dibuja solo donde lo haces.',
+  vertical: 'Espejo: lo que dibujas a un lado se repite al otro lado del eje central.',
+  radial4: 'Radial 4×: cada trazo se repite en los 4 cuadrantes, útil para mandalas.',
+};
+
+const GRID_HINTS: Record<DrawingGridMode, string> = {
+  none: 'Lienzo limpio, sin líneas de ayuda.',
+  grid: 'Cuadrícula para medir proporciones y alinear.',
+  perspective1: 'Fuga 1 pt: todas las líneas de profundidad convergen en un solo punto del horizonte (vista frontal).',
+  perspective2: 'Fuga 2 pts: las líneas convergen en dos puntos del horizonte (vista en esquina, como un edificio).',
+};
 
 function esc(raw: string): string {
   return raw
@@ -155,7 +173,7 @@ export class DrawingView {
       const saved = prog.savedDrafts[key];
       if (saved && saved.length > 0) {
         this.strokes = saved.map((s) => ({
-          tool: s.eraser ? 'eraser' : 'pencil',
+          tool: s.tool ?? (s.eraser ? 'eraser' : 'pencil'),
           color: s.color,
           size: s.size,
           opacity: s.opacity,
@@ -180,6 +198,7 @@ export class DrawingView {
       size: s.size,
       opacity: s.opacity,
       eraser: s.tool === 'eraser',
+      tool: s.tool,
       points: s.points
         .filter((_, idx) => idx % 2 === 0 || idx === s.points.length - 1)
         .map((p) => [
@@ -340,7 +359,7 @@ export class DrawingView {
                 <button type="button" class="al-btn al-btn-sm ${this.refViewMode === 'side' ? 'al-btn-primary' : ''}" data-ref-view="side">
                   <span>Lado a lado</span>
                 </button>
-                <button type="button" class="al-btn al-btn-sm ${this.refViewMode === 'trace' ? 'al-btn-primary' : ''}" data-ref-view="trace">
+                <button type="button" class="al-btn al-btn-sm ${this.refViewMode === 'trace' ? 'al-btn-primary' : ''}" data-ref-view="trace" title="Pone la referencia semitransparente detrás del lienzo para que calques encima.">
                   <span>Calco traslúcido</span>
                 </button>
                 <button type="button" class="al-btn al-btn-sm ${this.refViewMode === 'off' ? 'is-toggled' : ''}" data-ref-view="off">
@@ -369,6 +388,7 @@ export class DrawingView {
                 class="al-btn al-btn-sm ${this.refHighContrast ? 'is-toggled' : ''}"
                 id="al-draw-ref-contrast"
                 aria-pressed="${this.refHighContrast}"
+                title="Convierte la referencia a blanco y negro duro para ver luces y sombras sin grises intermedios."
               >
                 ${Icons.sliders(14)}<span>Alto contraste B/N</span>
               </button>
@@ -378,6 +398,7 @@ export class DrawingView {
                 class="al-btn al-btn-sm ${this.refMirror ? 'is-toggled' : ''}"
                 id="al-draw-ref-mirror"
                 aria-pressed="${this.refMirror}"
+                title="Voltea la referencia de izquierda a derecha: revela errores de proporción que el ojo ya no ve."
               >
                 ${Icons.symmetry(14)}<span>Espejo ref.</span>
               </button>
@@ -464,6 +485,8 @@ export class DrawingView {
               </div>
             </div>
 
+            ${activeLesson.toneMap ? this.renderToneHtml(activeLesson, prefs.brushColor) : ''}
+
             <div class="al-drawing-catalog-body" id="al-draw-lessons-catalog"${this.lessonsCatalogOpen ? '' : ' hidden'}>
               <div class="al-drawing-blocks" role="group" aria-label="Bloques de aprendizaje">
                 ${DRAWING_BLOCKS.map(
@@ -537,6 +560,9 @@ export class DrawingView {
               <button type="button" class="al-btn al-btn-sm ${this.tool === 'ruler' ? 'al-btn-primary' : ''}" data-draw-tool="ruler" aria-pressed="${this.tool === 'ruler'}">
                 ${Icons.arrowUpRight(15)}<span>Regla recta</span>
               </button>
+              <button type="button" class="al-btn al-btn-sm ${this.tool === 'shader' ? 'al-btn-primary' : ''}" data-draw-tool="shader" aria-pressed="${this.tool === 'shader'}">
+                ${Icons.layers(15)}<span>Sombreado</span>
+              </button>
               <button type="button" class="al-btn al-btn-sm ${this.tool === 'eraser' ? 'al-btn-primary' : ''}" data-draw-tool="eraser" aria-pressed="${this.tool === 'eraser'}">
                 ${Icons.eraser(15)}<span>Goma</span>
               </button>
@@ -553,7 +579,7 @@ export class DrawingView {
               )
                 .map(
                   ([sym, label]) => `
-                <button type="button" class="al-btn al-btn-sm ${prefs.symmetry === sym ? 'is-toggled' : ''}" data-draw-sym="${sym}" aria-pressed="${prefs.symmetry === sym}">
+                <button type="button" class="al-btn al-btn-sm ${prefs.symmetry === sym ? 'is-toggled' : ''}" data-draw-sym="${sym}" aria-pressed="${prefs.symmetry === sym}" title="${esc(SYMMETRY_HINTS[sym])}">
                   <span>${label}</span>
                 </button>`
                 )
@@ -572,7 +598,7 @@ export class DrawingView {
               )
                 .map(
                   ([grid, label]) => `
-                <button type="button" class="al-btn al-btn-sm ${prefs.grid === grid ? 'is-toggled' : ''}" data-draw-grid="${grid}" aria-pressed="${prefs.grid === grid}">
+                <button type="button" class="al-btn al-btn-sm ${prefs.grid === grid ? 'is-toggled' : ''}" data-draw-grid="${grid}" aria-pressed="${prefs.grid === grid}" title="${esc(GRID_HINTS[grid])}">
                   <span>${label}</span>
                 </button>`
                 )
@@ -780,6 +806,43 @@ export class DrawingView {
     };
   }
 
+  /** Escala de 9 valores con porcentajes reales y la asignación de valor para cada zona de la lámina. */
+  private renderToneHtml(lesson: DrawingLesson, brushColor: string): string {
+    const zones = lesson.toneMap ?? [];
+    return `
+      <div class="al-tone-panel" aria-label="Escala de valores de esta lámina">
+        <div class="al-tone-head">
+          <span class="al-tone-chip-ico">${Icons.sun(16)}</span>
+          <div>
+            <strong>Escala de 9 valores</strong>
+            <p>Toca un valor para pintar con ese gris. Se mide en porcentaje de grafito sobre el papel.</p>
+          </div>
+        </div>
+        <div class="al-tone-scale" role="group" aria-label="Valores del 1 al 9">
+          ${DRAWING_TONE_SCALE.map(
+            (t) => `
+            <button type="button" class="al-tone-step ${brushColor.toLowerCase() === t.hex.toLowerCase() ? 'is-active' : ''}" data-draw-color="${t.hex}" style="--tone:${t.hex}" title="Valor ${t.value} · ${t.label}: ${t.blackPct}% de grafito, lápiz ${esc(t.pencil)}. ${esc(t.technique)}" aria-label="Valor ${t.value}, ${t.blackPct} por ciento">
+              <span class="al-tone-swatch"></span>
+              <strong>${t.value}</strong>
+              <small>${t.blackPct}%</small>
+            </button>`
+          ).join('')}
+        </div>
+        <ul class="al-tone-zones">
+          ${zones
+            .map((z) => {
+              const t = toneByValue(z.value);
+              return `
+            <li class="al-tone-zone">
+              <span class="al-tone-dot" style="--tone:${t.hex}"></span>
+              <span><strong>${esc(z.zone)}</strong> · valor ${t.value} (${t.blackPct}%, lápiz ${esc(t.pencil)})</span>
+            </li>`;
+            })
+            .join('')}
+        </ul>
+      </div>`;
+  }
+
   private renderRefFeedHtml(): string {
     const cardsHtml =
       this.refResults.length > 0
@@ -823,7 +886,7 @@ export class DrawingView {
   private buildRefFilterStyle(isTrace: boolean): string {
     const parts: string[] = [];
     if (isTrace) parts.push(`opacity:${this.refOpacity}`);
-    parts.push(`filter:${this.refHighContrast ? 'grayscale(1) contrast(1.45)' : 'none'}`);
+    parts.push(`filter:${this.refHighContrast ? HIGH_CONTRAST_FILTER : 'none'}`);
     parts.push(`transform:${this.refMirror ? 'scaleX(-1)' : 'none'}`);
     return parts.join(';');
   }
@@ -844,12 +907,12 @@ export class DrawingView {
     const bgImg = container.querySelector<HTMLImageElement>('#al-draw-ref-bg-img');
     if (bgImg) {
       bgImg.style.opacity = String(this.refOpacity);
-      bgImg.style.filter = this.refHighContrast ? 'grayscale(1) contrast(1.45)' : 'none';
+      bgImg.style.filter = this.refHighContrast ? HIGH_CONTRAST_FILTER : 'none';
       bgImg.style.transform = this.refMirror ? 'scaleX(-1)' : 'none';
     }
     const sideImg = container.querySelector<HTMLImageElement>('#al-draw-ref-side-img');
     if (sideImg) {
-      sideImg.style.filter = this.refHighContrast ? 'grayscale(1) contrast(1.45)' : 'none';
+      sideImg.style.filter = this.refHighContrast ? HIGH_CONTRAST_FILTER : 'none';
       sideImg.style.transform = this.refMirror ? 'scaleX(-1)' : 'none';
     }
     const opLabel = container.querySelector('#al-draw-ref-opacity-val');
@@ -1356,10 +1419,14 @@ export class DrawingView {
   ): void {
     const mirrored = mirrorStrokePoints(stroke.points, stroke.symmetry, this.width, this.height);
     const isEraser = stroke.tool === 'eraser';
+    // En papel nocturno el grafito se ve claro: los grises de la escala de valores se invierten para no desaparecer.
+    const toneStep = DRAWING_TONE_SCALE.find((t) => t.hex.toLowerCase() === stroke.color.toLowerCase());
     const effectiveColor =
       isNight && (stroke.color.toLowerCase() === '#1e293b' || stroke.color.toLowerCase() === '#0f172a')
         ? '#E2E8F0'
-        : stroke.color;
+        : isNight && toneStep
+          ? `#${(255 - parseInt(toneStep.hex.slice(1, 3), 16)).toString(16).padStart(2, '0').repeat(3)}`
+          : stroke.color;
 
     sg.save();
     sg.globalCompositeOperation = isEraser ? 'destination-out' : 'source-over';
@@ -1387,6 +1454,44 @@ export class DrawingView {
         sg.beginPath();
         sg.moveTo(a.x, a.y);
         sg.lineTo(b.x, b.y);
+        sg.stroke();
+        continue;
+      }
+
+      if (stroke.tool === 'shader') {
+        // Un solo path con alpha bajo: cada pasada suma tono de forma gradual en vez de pintar de golpe.
+        sg.globalAlpha = Math.min(1, stroke.opacity * 0.3);
+        sg.lineWidth = baseWidth * 2.4;
+        sg.shadowColor = effectiveColor;
+        sg.shadowBlur = baseWidth * 1.2;
+        sg.beginPath();
+        sg.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) sg.lineTo(pts[i].x, pts[i].y);
+        sg.stroke();
+
+        // Achurado sutil a 45° sobre el tono suave, para que se lea como grafito sombreado.
+        sg.shadowBlur = 0;
+        sg.globalAlpha = Math.min(1, stroke.opacity * 0.18);
+        sg.lineWidth = Math.max(0.6, baseWidth * 0.22);
+        const half = baseWidth * 0.9;
+        const step = Math.max(5, baseWidth * 1.1);
+        let carried = 0;
+        sg.beginPath();
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          const seg = Math.hypot(b.x - a.x, b.y - a.y);
+          let d = step - carried;
+          while (d <= seg) {
+            const t = d / seg;
+            const hx = a.x + (b.x - a.x) * t;
+            const hy = a.y + (b.y - a.y) * t;
+            sg.moveTo(hx - half, hy + half);
+            sg.lineTo(hx + half, hy - half);
+            d += step;
+          }
+          carried = seg - (d - step);
+        }
         sg.stroke();
         continue;
       }

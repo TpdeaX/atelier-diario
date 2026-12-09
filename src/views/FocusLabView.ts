@@ -1,9 +1,11 @@
 import {
   DICTION_DRILLS,
+  DICTION_GUIDE_CAPTIONS,
   FLASHCARDS_BANK,
   ORATORY_PROMPTS,
   ORATORY_RUBRIC_ITEMS,
   OratoryPrompt,
+  renderDictionGuideSvg,
 } from '../data/FocusLabBank';
 import { Icons } from '../icons';
 import { computeSm2Review, formatSm2IntervalEs, lifeStore } from '../state/LifeStore';
@@ -390,6 +392,14 @@ export class FocusLabView {
               <button type="button" class="al-btn al-btn-sm" id="fl-next-drill">${Icons.refresh(14)}<span>Otra rutina</span></button>
             </div>
             <h3 style="margin:0 0 8px;">${esc(drill.title)}</h3>
+            ${
+              drill.guide
+                ? `<div class="al-dg-stage">
+                    ${renderDictionGuideSvg(drill.guide)}
+                    <p class="al-muted">${esc(DICTION_GUIDE_CAPTIONS[drill.guide])}</p>
+                  </div>`
+                : ''
+            }
             <ol class="al-fl-steps">
               ${drill.steps.map((s) => `<li>${esc(s)}</li>`).join('')}
             </ol>

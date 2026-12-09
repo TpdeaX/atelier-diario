@@ -1,7 +1,10 @@
 import './style.css';
+import './styles/upgrades-core.css';
+import './styles/upgrades-modules.css';
 import { Icons } from './icons';
 import { cloudSync } from './services/CloudSync';
 import { initEcosystemRealtime } from './services/EcosystemSync';
+import { recordSharedRecent } from './services/SharedRecent';
 import { resolveEcoUrl } from './services/UmbralBridge';
 import { directoryStore } from './state/DirectoryStore';
 import { lifeStore } from './state/LifeStore';
@@ -9,6 +12,7 @@ import { ModuleId, PracticeModuleId, parseHashRoute } from './types';
 import { bindCustomControls, closeUniversalPickers } from './ui/CustomControls';
 import { EcosystemModals } from './ui/EcosystemModals';
 import { AtelierTrack, MODULE_ORDER, MODULE_UX_META } from './ui/ModuleMeta';
+import { atelierTourSteps, closeSpotlightTour, openSpotlightTour } from './ui/SpotlightTour';
 import { CalligraphyView } from './views/CalligraphyView';
 import { CalmView } from './views/CalmView';
 import { CareerView } from './views/CareerView';
@@ -92,8 +96,21 @@ function applyTheme(): void {
   }
 }
 
+function trackRecent(id: ModuleId): void {
+  if (id === 'home') return;
+  const meta = MODULE_UX_META[id];
+  recordSharedRecent({
+    app: 'atelier',
+    id,
+    title: meta.title,
+    subtitle: meta.trackLabel,
+    href: resolveEcoUrl('atelier', { hash: id, carryTheme: false }),
+  });
+}
+
 function navigate(next: ModuleId, options?: { sos?: boolean }): void {
   closeUniversalPickers();
+  closeSpotlightTour();
   if (currentModule !== 'home' && currentModule !== next) {
     lifeStore.recordModuleVisit(currentModule);
   }
@@ -130,15 +147,19 @@ function navigate(next: ModuleId, options?: { sos?: boolean }): void {
   if (currentModule === 'mindset' && next !== 'mindset') {
     mindsetView.unmount();
   }
+  if (currentModule === 'calligraphy' && next !== 'calligraphy') {
+    calligraphyView.unmount();
+  }
   currentModule = next;
   if (next !== 'home') {
     lifeStore.recordModuleVisit(next);
+    trackRecent(next);
   }
   pendingSos = Boolean(options?.sos && next === 'calm');
   const nextHash =
     next === 'home' ? './' : next === 'calm' && pendingSos ? '#calm?sos=1' : `#${next}`;
   if (window.location.hash !== (nextHash === './' ? '' : nextHash)) {
-    history.replaceState(null, '', nextHash);
+    history.pushState(null, '', nextHash);
   }
   renderApp();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -271,7 +292,7 @@ function renderApp(): void {
   const syncMeta = cloudSync.getSyncMeta();
   const cloudLabel = syncMeta.configured
     ? syncMeta.lastError
-      ? 'Nube con aviso'
+      ? 'Modo local'
       : `Nube · ${syncMeta.spaceCode}`
     : 'Respaldo / Nube';
   const currentMeta = currentModule !== 'home' ? MODULE_UX_META[currentModule] : null;
@@ -292,6 +313,9 @@ function renderApp(): void {
           </button>
 
           <div class="al-topbar-actions">
+            <button type="button" class="al-btn al-tour-btn" id="al-open-tour" title="Guía paso a paso" aria-label="Guía paso a paso">
+              ${Icons.helpCircle(15)}<span>Guía</span>
+            </button>
             <button type="button" class="al-cloud-pill ${syncMeta.configured ? 'is-live' : ''} ${syncMeta.lastError ? 'is-err' : ''}" id="al-open-cloud" title="Abrir respaldo en archivo y sincronización en la nube">
               ${Icons.cloud(14)}
               <span>${cloudLabel}</span>
@@ -323,7 +347,7 @@ function renderApp(): void {
             ? `
           <div class="al-subnav-bar">
             <button type="button" class="al-back-dir-btn" data-route="home">
-              ${Icons.home(15)}<span>Inicio</span>
+              ${Icons.home(15)}<span>Inicio Atelier</span>
             </button>
             <button
               type="button"
@@ -361,6 +385,7 @@ function renderApp(): void {
     </div>
   `;
 
+  root.querySelector('#al-open-tour')!.addEventListener('click', () => openSpotlightTour(atelierTourSteps(currentModule)));
   root.querySelector('#al-open-sos')!.addEventListener('click', () => navigate('calm', { sos: true }));
   root.querySelector('#al-open-cloud')!.addEventListener('click', () => modals.open('cloud'));
   root.querySelector('#al-open-profile')!.addEventListener('click', () => modals.open('profile'));
@@ -479,9 +504,10 @@ cloudSync.onStatusChange(() => {
   const btn = root.querySelector('#al-open-cloud');
   if (!pill || !btn) return;
   const meta = cloudSync.getSyncMeta();
+  btn.setAttribute('title', meta.lastError || 'Abrir respaldo en archivo y sincronización en la nube');
   pill.textContent = meta.configured
     ? meta.lastError
-      ? 'Nube con aviso'
+      ? 'Modo local'
       : `Nube · ${meta.spaceCode}`
     : 'Respaldo / Nube';
   btn.classList.toggle('is-live', meta.configured);
@@ -492,12 +518,15 @@ initEcosystemRealtime(() => {
   renderApp();
 });
 
-window.addEventListener('hashchange', () => {
+// Atrás/Adelante: la URL ya cambió, así que navigate no vuelve a apilarla.
+function followLocation(): void {
   const parsed = parseHashRoute(window.location.hash);
   if (parsed.moduleId !== currentModule || parsed.sos) {
     navigate(parsed.moduleId, { sos: parsed.sos });
   }
-});
+}
+window.addEventListener('hashchange', followLocation);
+window.addEventListener('popstate', followLocation);
 
 lifeStore.applyIncomingEcoTheme();
 window.addEventListener('storage', (e) => {
@@ -512,6 +541,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 renderApp();
+trackRecent(currentModule);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

@@ -25,8 +25,8 @@ before(async () => {
 
 describe('PersonalDevBank: bancos de 4 modulos nuevos y utilidades puras', () => {
   it('valida casos criticos, retos de escritura, quiz financiero y rutinas con 0 emojis', () => {
-    assert.ok(bank.CRITICAL_CASES.length >= 18);
-    assert.ok(bank.WRITING_CHALLENGES.length >= 9);
+    assert.ok(bank.CRITICAL_CASES.length >= 45);
+    assert.ok(bank.WRITING_CHALLENGES.length >= 40);
     assert.ok(bank.FINANCE_QUIZ_CASES.length >= 10);
     assert.ok(bank.VITALITY_ROUTINES.length >= 6);
     assert.equal(bank.POSTURE_CHECKLIST.length, 5);
@@ -49,6 +49,28 @@ describe('PersonalDevBank: bancos de 4 modulos nuevos y utilidades puras', () =>
     for (const r of bank.VITALITY_ROUTINES) {
       assert.ok(r.steps.length >= 3);
       assert.ok(!EMOJI_RE.test(`${r.title} ${r.summary} ${r.steps.map((s) => s.instruction).join(' ')}`));
+    }
+  });
+
+  it('amplia casos criticos (cc-1..cc-45) y retos de escritura (wc-1..wc-40) sin duplicados ni emojis', () => {
+    assert.deepEqual(bank.CRITICAL_CASES.map((c) => c.id), Array.from({ length: 45 }, (_, i) => `cc-${i + 1}`));
+    assert.deepEqual(bank.WRITING_CHALLENGES.map((w) => w.id), Array.from({ length: 40 }, (_, i) => `wc-${i + 1}`));
+    for (const level of ['basico', 'intermedio', 'avanzado'] as const) {
+      assert.equal(bank.CRITICAL_CASES.filter((c) => c.difficulty === level).length, 15, `casos ${level}`);
+      assert.ok(bank.WRITING_CHALLENGES.filter((w) => w.difficulty === level).length >= 13, `retos ${level}`);
+      for (const cat of ['correo', 'resumen', 'argumento', 'tecnico'] as const) {
+        assert.ok(bank.WRITING_CHALLENGES.some((w) => w.difficulty === level && w.category === cat), `reto ${level}/${cat}`);
+      }
+    }
+    assert.equal(new Set(bank.CRITICAL_CASES.map((c) => c.title)).size, 45);
+    assert.equal(new Set(bank.WRITING_CHALLENGES.map((w) => w.title)).size, 40);
+    for (const c of bank.CRITICAL_CASES) {
+      assert.equal(c.options.length, 4, c.id);
+      assert.ok(!EMOJI_RE.test(`${c.title} ${c.scenario} ${c.options.join(' ')} ${c.concept}`), c.id);
+    }
+    for (const w of bank.WRITING_CHALLENGES) {
+      assert.ok(w.modelAnswer.trim().split(/\s+/).length <= w.maxWords, `${w.id} respeta maxWords`);
+      assert.ok(!EMOJI_RE.test(`${w.title} ${w.hints.join(' ')}`), w.id);
     }
   });
 

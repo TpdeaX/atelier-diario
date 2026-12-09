@@ -1,0 +1,701 @@
+﻿/* Upgrades Core CSS: shell, avisos, diálogos, paginación, guía, Cuaderno y Lector.
+   Se importa en main.ts después de style.css; solo usa tokens (--isom-*, --bg-*, --ink-*) para Día y Noche. */
+
+/* El atributo hidden tiene que ganar a display:inline-flex de .al-btn y similares. */
+[hidden] {
+  display: none !important;
+}
+
+/* ==================== TOAST ==================== */
+
+.al-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10001;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--ink-primary);
+  color: var(--bg-surface);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+  animation: alFadeIn 180ms ease-out;
+}
+
+/* ==================== DIÁLOGO DE CONFIRMACIÓN (askDialog) ==================== */
+
+.al-ask-dialog {
+  width: 100%;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  overflow: clip;
+  overscroll-behavior: contain;
+}
+
+.al-ask-dialog::backdrop {
+  background: rgba(10, 16, 24, 0.58);
+  overscroll-behavior: contain;
+  animation: alFadeIn 180ms ease-out;
+}
+
+.al-ask-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--isom-course);
+  border-radius: 12px;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.3);
+  animation: alPopoverIn 160ms ease-out;
+}
+
+.al-ask-body h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  letter-spacing: -0.015em;
+}
+
+.al-ask-body p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.al-ask-body input {
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.92rem;
+}
+
+.al-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ==================== PAGINACION UNIVERSAL ==================== */
+
+.al-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.al-page-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.al-page-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.al-page-btn:hover:not(:disabled):not(.is-current) {
+  background: var(--bg-soft);
+  border-color: var(--ink-muted);
+}
+
+.al-page-btn.is-current {
+  background: var(--isom-course);
+  border-color: var(--isom-course);
+  color: var(--isom-course-ink);
+}
+
+.al-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.al-page-gap {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  color: var(--ink-muted);
+}
+
+.al-page-info {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.al-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.al-page-jump input {
+  width: 64px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  text-align: center;
+}
+
+/* ==================== GUÍA PASO A PASO (SpotlightTour) ==================== */
+
+.al-tour-btn {
+  flex-shrink: 0;
+}
+
+.al-tour {
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: clip;
+  z-index: 10000;
+}
+
+.al-tour:not([popover]) {
+  position: fixed;
+}
+
+.al-tour-hole {
+  position: fixed;
+  border-radius: 8px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 9999px rgba(15, 23, 42, 0.62),
+    0 0 0 3px var(--isom-course),
+    0 0 18px 4px var(--isom-course-ring);
+}
+
+.al-tour-card {
+  position: fixed;
+  width: min(340px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--isom-course);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.3);
+  animation: alFadeIn 180ms ease-out;
+}
+
+.al-tour-count {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--isom-course);
+}
+
+.al-tour-card h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  letter-spacing: -0.015em;
+}
+
+.al-tour-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.al-tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ==================== GUÍA VISTA: PÍLDORA COMPACTA ==================== */
+
+.al-tutorial-box.is-done:not(.is-open) {
+  padding: 5px 10px;
+  border-left-color: var(--accent-calm);
+}
+
+.al-tutorial-box.is-done:not(.is-open) .al-tutorial-title,
+.al-tutorial-box.is-done:not(.is-open) .al-tutorial-summary {
+  display: none;
+}
+
+.al-tutorial-box.is-done .al-tutorial-badge {
+  background: rgba(22, 101, 52, 0.12);
+  color: var(--accent-calm);
+}
+
+.al-tutorial-done-btn {
+  flex-shrink: 0;
+}
+
+/* ==================== SELECTOR DE TALLERES Y SHELL ==================== */
+
+.al-picker-head .al-picker-close {
+  width: 32px;
+  height: 32px;
+}
+
+.al-brand-emblem-core {
+  display: grid;
+  place-items: center;
+}
+
+.al-cal-empty {
+  display: block;
+  min-height: 36px;
+}
+
+@media (min-width: 640px) {
+  .al-picker-dialog.is-desktop .al-workshop-sheet {
+    left: 0 !important;
+    right: 0;
+    margin: 0 auto;
+    width: min(860px, calc(100vw - 24px)) !important;
+    max-height: none !important;
+  }
+
+  .al-picker-dialog.is-desktop .al-workshop-groups {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+    padding: 12px;
+    overflow: visible;
+  }
+}
+
+/* ==================== MODALES FIJOS: PERFIL Y NUBE ==================== */
+
+.al-fixed-modal {
+  max-height: min(92dvh, 680px);
+  overflow: clip;
+  overscroll-behavior: contain;
+  gap: 12px;
+}
+
+.al-fixed-modal .al-modal-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.al-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ==================== CUADERNO: SELECCIONAR, PLANTILLA, CARGA ==================== */
+
+.al-tpl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+
+.al-tpl-hint {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.al-board-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  /* El papel del cuaderno es siempre blanco, de día y de noche. */
+  background: rgba(255, 255, 255, 0.74);
+  color: #182019;
+  font-size: 0.9rem;
+  font-weight: 600;
+  animation: alFadeIn 180ms ease-out;
+}
+
+.al-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(123, 44, 191, 0.25);
+  border-top-color: var(--isom-course);
+  animation: alSpin 800ms linear infinite;
+}
+
+@keyframes alSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.al-sel-bar {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.18);
+}
+
+.al-text-popover textarea {
+  flex: 1 1 100%;
+  min-width: 180px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+.al-text-popover-label {
+  flex: 1 1 100%;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.al-text-popover-hint {
+  flex: 1 1 100%;
+  font-size: 0.78rem;
+}
+
+/* ==================== LECTOR: POPOVER DE PALABRA ==================== */
+
+.al-word-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 16px));
+  padding: 12px 14px;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--isom-course);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.26);
+  overflow: clip;
+  z-index: 9000;
+}
+
+/* Reglas separadas: un navegador sin :popover-open descartaría la regla entera. */
+.al-word-pop:popover-open {
+  display: flex;
+  animation: alFadeIn 160ms ease-out;
+}
+
+.al-word-pop:not([popover]).is-open {
+  display: flex;
+  animation: alFadeIn 160ms ease-out;
+}
+
+.al-word-pop:not([popover]):not(.is-open) {
+  display: none;
+}
+
+.al-word-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.al-word-pop-head strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+}
+
+.al-word-pop .al-icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+/* ==================== LECTOR: PREGUNTAS DE COMPRENSIÓN ==================== */
+
+.al-quiz-card {
+  margin-top: 16px;
+  gap: 10px;
+  background: var(--bg-surface);
+}
+
+.al-quiz-help {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.al-quiz-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.al-quiz-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.al-quiz-item.is-ok {
+  border-color: var(--accent-calm);
+}
+
+.al-quiz-item.is-bad {
+  border-color: var(--accent-amber);
+}
+
+.al-quiz-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.al-quiz-prompt {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+.al-quiz-opts {
+  display: grid;
+  gap: 6px;
+}
+
+.al-quiz-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  text-align: left;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.al-quiz-opt:hover:not(:disabled) {
+  background: var(--bg-soft);
+}
+
+.al-quiz-opt.is-picked {
+  border-color: var(--isom-course);
+  background: var(--isom-course-soft);
+  color: var(--isom-course);
+}
+
+.al-quiz-opt.is-right {
+  border-color: var(--accent-calm);
+}
+
+.al-quiz-opt:disabled {
+  cursor: default;
+}
+
+.al-quiz-opt:disabled:not(.is-picked):not(.is-right) {
+  opacity: 0.65;
+}
+
+.al-quiz-num {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.al-quiz-opt.is-picked .al-quiz-num {
+  background: var(--isom-course);
+  border-color: var(--isom-course);
+  color: var(--isom-course-ink);
+}
+
+.al-quiz-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 3px solid var(--accent-amber);
+  background: var(--bg-soft);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.al-quiz-item.is-ok .al-quiz-feedback {
+  border-left-color: var(--accent-calm);
+}
+
+.al-quiz-status {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.al-quiz-ai {
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+
+.al-quiz-ai summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.al-quiz-ai[open] > :not(summary) {
+  margin-top: 8px;
+}
+
+/* ==================== TÁCTIL Y MÓVIL (< 640px) ==================== */
+
+@media (max-width: 639px) {
+  .al-page-btn,
+  .al-page-jump input {
+    min-height: 44px;
+  }
+
+  .al-page-btn {
+    min-width: 44px;
+  }
+
+  .al-pagination {
+    justify-content: center;
+  }
+
+  .al-picker-head .al-picker-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .al-ask-dialog {
+    max-width: 100%;
+    margin: auto 0 0;
+  }
+
+  .al-ask-body {
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    animation: alSheetUp 160ms ease-out;
+  }
+
+  .al-ask-actions .al-btn {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+
+  .al-tour-actions .al-btn,
+  .al-quiz-opt,
+  .al-sel-bar .al-btn {
+    min-height: 44px;
+  }
+
+  .al-tpl-controls .al-btn {
+    min-height: 44px;
+  }
+}
+
+/* Con movimiento reducido se quita el desplazamiento y queda el fundido de opacidad. */
+@media (prefers-reduced-motion: reduce) {
+  .al-toast,
+  .al-ask-body,
+  .al-ask-dialog::backdrop,
+  .al-tour-card,
+  .al-board-loading,
+  .al-word-pop.is-open {
+    animation: alFadeIn 200ms ease-out !important;
+  }
+
+  .al-word-pop:popover-open {
+    animation: alFadeIn 200ms ease-out !important;
+  }
+
+  .al-spinner {
+    animation: alFadeIn 900ms ease-in-out infinite alternate;
+  }
+}

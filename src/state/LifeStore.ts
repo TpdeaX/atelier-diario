@@ -389,6 +389,8 @@ export function defaultLearningProgress(): LearningProgress {
       assessmentAnswers: {},
       plan21DoneDays: [],
       nutritionChecksByDay: {},
+      postureTolerance: 'normal',
+      routineDoneOn: {},
     },
     compass: {
       activeTab: 'diario',
@@ -630,7 +632,9 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
       completedLessons: normStrArr(rDraw.completedLessons, 200),
       completedChallenges: normStrArr(rDraw.completedChallenges, 200),
       activeTool:
-        rDraw.activeTool === 'ruler' || rDraw.activeTool === 'eraser' ? rDraw.activeTool : 'pencil',
+        rDraw.activeTool === 'ruler' || rDraw.activeTool === 'shader' || rDraw.activeTool === 'eraser'
+          ? rDraw.activeTool
+          : 'pencil',
       guideStep: clampNum(rDraw.guideStep, 0, 20, 0),
       refOpacity: clampNum(rDraw.refOpacity, 0.1, 0.9, base.drawing.refOpacity),
       refHighContrast: typeof rDraw.refHighContrast === 'boolean' ? rDraw.refHighContrast : false,
@@ -646,7 +650,7 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
           : {},
     },
     typing: {
-      pcExtraMode: ['accents', 'speed', 'classic', 'filas', 'codigo', 'adaptativo'].includes(
+      pcExtraMode: ['accents', 'speed', 'classic', 'filas', 'codigo', 'regex', 'adaptativo'].includes(
         String(rTyp.pcExtraMode)
       )
         ? (rTyp.pcExtraMode as LearningProgress['typing']['pcExtraMode'])
@@ -835,6 +839,18 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
               Object.entries(rVit.nutritionChecksByDay as Record<string, unknown>)
                 .slice(0, 60)
                 .map(([day, rec]) => [day, normBoolRecord(rec)])
+            )
+          : {},
+      postureTolerance:
+        rVit.postureTolerance === 'strict' || rVit.postureTolerance === 'inclined_tall'
+          ? rVit.postureTolerance
+          : 'normal',
+      routineDoneOn:
+        rVit.routineDoneOn && typeof rVit.routineDoneOn === 'object'
+          ? Object.fromEntries(
+              Object.entries(rVit.routineDoneOn as Record<string, unknown>)
+                .filter((e): e is [string, string] => typeof e[1] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e[1]))
+                .slice(0, 60)
             )
           : {},
     },
@@ -2132,6 +2148,7 @@ class LifeStore {
     v.completedRoutines += 1;
     v.routineHistory[routineId] = (v.routineHistory[routineId] ?? 0) + 1;
     const today = todayStamp();
+    v.routineDoneOn = { ...v.routineDoneOn, [routineId]: today };
     const existing = v.dayLogs.find((d) => d.day === today);
     if (existing) {
       existing.breaksDone += 1;

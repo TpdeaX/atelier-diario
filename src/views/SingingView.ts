@@ -24,6 +24,10 @@ import {
   suggestTransposeFromRange,
   VOWEL_DRILLS,
   WARMUP_CHAIN_STEPS,
+  YOUTUBE_KARAOKE_TRACKS,
+  parseYoutubeId,
+  youtubeEmbedUrl,
+  youtubeWatchUrl,
 } from '../data/SingingBank';
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
@@ -43,6 +47,7 @@ const SINGING_TUTORIALS: Record<SingingTab, Omit<SectionTutorialSpec, 'id' | 'mo
       'Pulsa Activar micrófono arriba para ver tu nota exacta, desvío en cents y vibrato en vivo.',
       'Elige una canción del repertorio, ajusta Velocidad (0.75× a 1.15×) y Transporte (-12 / 0 / +12) a tu registro cómodo.',
       'Pulsa Iniciar karaoke: escucharás un conteo 3·2·1 seguido de la guía melódica y los acordes.',
+      'Para cantar sobre una pista real, entra a Estudio Karaoke Instrumental: el video suena al lado del afinador.',
       'Usa el Piano Do3–Do5 inferior con clic o teclado PC (Z–M y Q–I) para comprobar cualquier nota.',
     ],
     tip: 'Si una canción queda muy alta o baja, captura tu rango en Rutinas o cambia el transporte antes de forzar la garganta.',
@@ -180,6 +185,12 @@ export class SingingView {
   private karaokeSampleHits = 0;
   private karaokeSampleTotal = 0;
   private karaokeLastScore: number | null = null;
+
+  // Estudio Karaoke Instrumental (YouTube)
+  private source: 'guided' | 'youtube' = 'guided';
+  private ytTrackId = YOUTUBE_KARAOKE_TRACKS[0].id;
+  private ytCustomId = '';
+  private ytError = '';
 
   // Guided 5-min warmup chain state
   private warmupRunning = false;
@@ -424,6 +435,14 @@ export class SingingView {
     );
 
     return `
+      <div class="al-seg-tabs al-source-tabs" role="group" aria-label="Con qué quieres cantar">
+        <button type="button" class="al-seg-btn ${this.source === 'guided' ? 'is-active' : ''}" aria-pressed="${this.source === 'guided'}" data-sing-source="guided">
+          ${Icons.music(15)}<span>Melodías guiadas (${SINGING_SONGS.length})</span>
+        </button>
+        <button type="button" class="al-seg-btn ${this.source === 'youtube' ? 'is-active' : ''}" aria-pressed="${this.source === 'youtube'}" data-sing-source="youtube">
+          ${Icons.mic(15)}<span>Estudio Karaoke Instrumental (YouTube + Afinador)</span>
+        </button>
+      </div>
       <div class="al-two-col">
         <section class="al-panel al-tuner-panel">
           <div class="al-card-head">
@@ -452,6 +471,7 @@ export class SingingView {
           <canvas id="al-pitch-canvas" class="al-pitch-canvas"></canvas>
         </section>
 
+        ${this.source === 'youtube' ? this.renderYoutubeStudio() : `
         <section class="al-panel al-karaoke-panel">
           <div class="al-card-head">
             <div>
@@ -541,9 +561,47 @@ export class SingingView {
             <canvas id="al-karaoke-canvas" class="al-karaoke-canvas"></canvas>
             <div class="al-karaoke-countdown" id="al-karaoke-countdown" hidden aria-live="polite">3</div>
           </div>
-        </section>
+        </section>`}
       </div>
     `;
+  }
+
+  private renderYoutubeStudio(): string {
+    const track = YOUTUBE_KARAOKE_TRACKS.find((t) => t.id === this.ytTrackId) ?? YOUTUBE_KARAOKE_TRACKS[0];
+    const videoId = this.ytCustomId || track.videoId;
+    const title = this.ytCustomId ? 'Tu pista' : `${track.title} · ${track.artist}`;
+    const external = !this.ytCustomId && track.externalKaraokeId;
+
+    return `
+      <section class="al-panel al-yt-panel" aria-label="Estudio Karaoke Instrumental">
+        <div class="al-card-head">
+          <div>
+            <h2>${title}</h2>
+            <p class="al-muted">${this.ytCustomId ? 'Enlace pegado por ti.' : `${track.kind === 'karaoke' ? 'Pista karaoke' : 'Referencia con voz'} de ${track.channel}. ${track.tip}`}</p>
+          </div>
+        </div>
+        <div class="al-yt-tracks" role="group" aria-label="Elegir pista">
+          ${YOUTUBE_KARAOKE_TRACKS.map(
+            (t) => `<button type="button" class="al-btn al-btn-sm ${!this.ytCustomId && t.id === track.id ? 'al-btn-primary' : ''}" aria-pressed="${!this.ytCustomId && t.id === track.id}" data-yt-track="${t.id}">${t.title}</button>`
+          ).join('')}
+        </div>
+        <div class="al-yt-frame">
+          <iframe src="${youtubeEmbedUrl(videoId)}" title="${title}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        </div>
+        <div class="al-tool-group">
+          <a class="al-btn al-btn-sm" href="${youtubeWatchUrl(videoId)}" target="_blank" rel="noopener noreferrer">${Icons.play(14)}<span>Abrir en YouTube</span></a>
+          ${external ? `<a class="al-btn al-btn-sm al-btn-primary" href="${youtubeWatchUrl(external)}" target="_blank" rel="noopener noreferrer">${Icons.mic(14)}<span>Abrir karaoke sin voz</span></a>` : ''}
+        </div>
+        <form class="al-yt-form" id="al-yt-form">
+          <label for="al-yt-url">Usar otra pista de YouTube</label>
+          <div class="al-tool-group">
+            <input type="text" id="al-yt-url" inputmode="url" placeholder="Ej.: https://youtu.be/LSbeEi2ryeQ" />
+            <button type="submit" class="al-btn al-btn-sm">Cargar</button>
+          </div>
+          ${this.ytError ? `<p class="al-warn-text" role="alert">${this.ytError}</p>` : ''}
+        </form>
+        <p class="al-muted">Usa audífonos para que el micrófono capte solo tu voz. Si el video no carga aquí, ábrelo en YouTube.</p>
+      </section>`;
   }
 
   private renderRoutinesTab(
@@ -589,7 +647,7 @@ export class SingingView {
         </div>
 
         <div class="al-warmup-bar-track">
-          <div class="al-warmup-bar-fill" id="al-warmup-bar-fill" style="width: 0%"></div>
+          <div class="al-warmup-bar-fill" id="al-warmup-bar-fill" style="width: ${Math.round((1 - this.getWarmupRemainingTotal() / 300) * 100)}%"></div>
         </div>
 
         <div class="al-warmup-stage">
@@ -610,6 +668,9 @@ export class SingingView {
           </button>
           <button type="button" class="al-btn" id="al-warmup-skip">
             ${Icons.skip(15)}<span>Saltar paso</span>
+          </button>
+          <button type="button" class="al-btn" id="al-warmup-stop">
+            ${Icons.pause(15)}<span>Detener todo</span>
           </button>
           <button type="button" class="al-btn" id="al-warmup-reset">
             ${Icons.refresh(15)}<span>Reiniciar</span>
@@ -974,17 +1035,29 @@ export class SingingView {
 
   private bindEvents(container: HTMLElement): void {
     container.querySelector('#al-mic-toggle')?.addEventListener('click', async () => {
+      // Con un video cargado no se re-renderiza: eso recargaría el iframe.
+      const keepVideo = this.activeTab === 'karaoke' && this.source === 'youtube';
+      const refresh = () => {
+        if (!keepVideo) return this.render(container);
+        const on = voiceStudio.isMicActive();
+        const btn = container.querySelector<HTMLElement>('#al-mic-toggle');
+        if (btn) {
+          btn.className = `al-btn ${on ? 'al-btn-danger' : 'al-btn-primary'}`;
+          btn.innerHTML = `${Icons.mic(16)}<span>${on ? 'Detener micrófono' : 'Activar micrófono'}</span>`;
+        }
+        if (on) this.startLoop();
+      };
       if (voiceStudio.isMicActive()) {
         voiceStudio.stopMic();
         this.rangeMode = null;
         if (!this.karaokeRunning) cancelAnimationFrame(this.rafId);
-        this.render(container);
+        refresh();
       } else {
         this.micError = '';
         try {
           await voiceStudio.startMic();
           lifeStore.markHabit('singing');
-          this.render(container);
+          refresh();
         } catch (err) {
           this.micError =
             err instanceof Error
@@ -997,10 +1070,37 @@ export class SingingView {
 
     container.querySelectorAll<HTMLButtonElement>('[data-sing-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.stopAll();
         this.activeTab = btn.dataset.singTab as SingingTab;
         lifeStore.updateProgress('singing', { activeTab: this.activeTab });
         this.render(container);
       });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-sing-source]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.stopAll();
+        this.source = btn.dataset.singSource as 'guided' | 'youtube';
+        this.render(container);
+      });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-yt-track]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ytTrackId = btn.dataset.ytTrack!;
+        this.ytCustomId = '';
+        this.ytError = '';
+        lifeStore.markHabit('singing');
+        this.render(container);
+      });
+    });
+
+    container.querySelector('#al-yt-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = parseYoutubeId(container.querySelector<HTMLInputElement>('#al-yt-url')?.value ?? '');
+      this.ytError = id ? '' : 'Ese enlace no es de un video de YouTube. Copia la dirección completa del video.';
+      if (id) this.ytCustomId = id;
+      this.render(container);
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-timbre]').forEach((btn) => {
@@ -1104,6 +1204,11 @@ export class SingingView {
 
     container.querySelector('#al-warmup-skip')?.addEventListener('click', () => {
       this.advanceWarmupStep();
+      this.render(container);
+    });
+
+    container.querySelector('#al-warmup-stop')?.addEventListener('click', () => {
+      this.stopAll();
       this.render(container);
     });
 
@@ -1403,6 +1508,7 @@ export class SingingView {
   private playWarmupStepNotes(stepIdx: number): void {
     const step = WARMUP_CHAIN_STEPS[stepIdx];
     if (!step) return;
+    voiceStudio.stopAllNotes(); // saltar o repetir no encima la guía anterior
     const timbre = lifeStore.get().modulePrefs.singing.timbre;
     step.guideNotes.forEach((midi, idx) => {
       voiceStudio.playMidiNote(midi + this.transpose, 0.52, timbre, idx * 0.56, 0.18);
@@ -1425,6 +1531,15 @@ export class SingingView {
     this.warmupRunning = false;
     window.clearInterval(this.warmupTimerId);
     this.warmupTimerId = 0;
+    voiceStudio.stopAllNotes();
+  }
+
+  /** Detiene reloj, respiración, karaoke, rutina y todo lo que esté sonando. */
+  private stopAll(): void {
+    this.pauseWarmup();
+    this.stopBreathing();
+    this.stopKaraoke(false);
+    this.activeDrillEval = null;
   }
 
   private resetWarmup(): void {
@@ -1703,6 +1818,7 @@ export class SingingView {
       lifeStore.recordSingingSongScore(this.selectedSongId, pct);
     }
     this.karaokeRunning = false;
+    voiceStudio.stopAllNotes();
   }
 
   private startBreathing(): void {
@@ -2125,7 +2241,7 @@ export class SingingView {
       freqEl.textContent = `${reading.freqHz.toFixed(1)} Hz`;
       const absC = Math.abs(reading.cents);
       const status =
-        absC <= 12 ? 'AFINADO' : reading.cents < 0 ? 'UN POCO GRAVE' : 'UN POCO AGUDO';
+        absC <= 12 ? 'Afinado, mantén el aire' : reading.cents < 0 ? 'Sube un poco' : 'Baja un poco';
       centsEl.textContent = `${reading.cents >= 0 ? '+' : ''}${reading.cents} cents · ${status}`;
       centsEl.style.color = absC <= 12 ? '#147D58' : absC <= 26 ? '#C96A00' : '#C2410C';
 
@@ -2177,13 +2293,9 @@ export class SingingView {
 
   public unmount(): void {
     cancelAnimationFrame(this.rafId);
-    this.pauseWarmup();
-    this.stopBreathing();
-    this.stopKaraoke(false);
-    this.activeDrillEval = null;
+    this.stopAll();
     this.detachKeyboardListeners();
     this.activeMidis.clear();
-    voiceStudio.stopAllNotes();
     voiceStudio.stopMic();
     this.containerRef = null;
   }
