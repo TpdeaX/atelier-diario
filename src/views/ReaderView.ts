@@ -18,6 +18,7 @@ import { lifeStore } from '../state/LifeStore';
 import { BoardTextElement, DifficultyLevel, NotebookDoc } from '../types';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
+import { SpeedReadingPanel } from './SpeedReadingPanel';
 
 function formatOrpChunkHtml(wordsChunk: string): string {
   const safe = wordsChunk.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -95,9 +96,11 @@ export class ReaderView {
   private rsvpTimerId = 0;
   private rsvpArticleTitle = '';
   private closureStatus = '';
+  private speedPanel = new SpeedReadingPanel();
 
   public unmount(): void {
     this.stopRsvp();
+    this.speedPanel.stopAllTimers();
   }
 
   private stopRsvp(): void {
@@ -201,9 +204,10 @@ export class ReaderView {
             <button type="button" class="al-seg-btn ${prog.mode === 'lectura' ? 'is-active' : ''}" data-rmode="lectura">Lectura completa</button>
             <button type="button" class="al-seg-btn ${prog.mode === 'guiada' ? 'is-active' : ''}" data-rmode="guiada">Lectura guiada por bloques</button>
             <button type="button" class="al-seg-btn ${prog.mode === 'rsvp' ? 'is-active' : ''}" data-rmode="rsvp">Lectura rápida (RSVP)</button>
+            <button type="button" class="al-seg-btn ${prog.mode === 'velocidad' ? 'is-active' : ''}" data-rmode="velocidad">Velocidad y Memoria</button>
             <button type="button" class="al-seg-btn ${prog.mode === 'comprension' ? 'is-active' : ''}" data-rmode="comprension">Comprensión y cierre</button>
           </div>
-          <span class="al-muted">Modo actual: <strong>${prog.mode === 'lectura' ? 'Texto continuo' : prog.mode === 'guiada' ? `Bloques de ${this.chunkSizeFor(diff)} párrafos` : prog.mode === 'rsvp' ? `RSVP ${prog.rsvpWpm} PPM` : 'Cierre de comprensión activa'}</strong></span>
+          <span class="al-muted">Modo actual: <strong>${prog.mode === 'lectura' ? 'Texto continuo' : prog.mode === 'guiada' ? `Bloques de ${this.chunkSizeFor(diff)} párrafos` : prog.mode === 'rsvp' ? `RSVP ${prog.rsvpWpm} PPM` : prog.mode === 'velocidad' ? 'Academia de Lectura Rápida y Memorización' : 'Cierre de comprensión activa'}</strong></span>
         </div>
 
         ${renderTutorialBanner({
@@ -288,6 +292,10 @@ export class ReaderView {
     const sourceTab = profile.modulePrefs.reader.sourceTab;
     const prog = profile.progress.reader;
     const diff = lifeStore.getDifficulty('reader');
+
+    if (prog.mode === 'velocidad') {
+      return this.speedPanel.renderHtml(this.activeArticle);
+    }
 
     if (!this.activeArticle) {
       return `
@@ -577,11 +585,16 @@ export class ReaderView {
     container.querySelectorAll<HTMLButtonElement>('[data-rmode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.stopRsvp();
-        const mode = btn.dataset.rmode as 'lectura' | 'guiada' | 'rsvp' | 'comprension';
+        this.speedPanel.stopAllTimers();
+        const mode = btn.dataset.rmode as 'lectura' | 'guiada' | 'rsvp' | 'comprension' | 'velocidad';
         lifeStore.updateProgress('reader', { mode });
         this.render(container, opts);
       });
     });
+
+    if (lifeStore.get().progress.reader.mode === 'velocidad') {
+      this.speedPanel.bindEvents(container, this.activeArticle, () => this.render(container, opts));
+    }
 
     // RSVP controls
     const startRsvpLoop = () => {

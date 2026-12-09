@@ -592,7 +592,10 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
     },
     reader: {
       mode:
-        rReader.mode === 'guiada' || rReader.mode === 'comprension' || rReader.mode === 'rsvp'
+        rReader.mode === 'guiada' ||
+        rReader.mode === 'comprension' ||
+        rReader.mode === 'rsvp' ||
+        rReader.mode === 'velocidad'
           ? rReader.mode
           : 'lectura',
       readArticles: normStrArr(rReader.readArticles, 300),

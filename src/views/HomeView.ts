@@ -87,8 +87,8 @@ export class HomeView {
       makeCard(
         'reader',
         profile.bookmarks.length > 0
-          ? `${profile.bookmarks.length} marcadores · ${profile.readerFontSize}px`
-          : 'Wikisource, Open Library y lectura RSVP',
+          ? `${profile.bookmarks.length} marcadores · Lectura rápida y memoria`
+          : 'Wikisource, lectura rápida, puntero guía y memoria',
         Icons.book,
         'Lectura'
       ),
