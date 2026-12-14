@@ -78,6 +78,18 @@ describe('TypingGuideData: teclado ESP LAA y resolvedor de pulsaciones', () => {
     assert.equal(gGuide.primaryKeyId, 'g');
     assert.equal(gGuide.fingerId, 'l-index');
     assert.equal(gGuide.direction, 'in');
+    assert.ok(gGuide.pathLabel.includes('→'), `G (mano izq.) debe señalar hacia la derecha: ${gGuide.pathLabel}`);
+
+    const hGuide = resolveKeystrokeGuide('h', 'ten');
+    assert.equal(hGuide.primaryKeyId, 'h');
+    assert.equal(hGuide.fingerId, 'r-index');
+    assert.equal(hGuide.direction, 'in');
+    assert.ok(hGuide.pathLabel.includes('←'), `H (mano der.) debe señalar hacia la izquierda: ${hGuide.pathLabel}`);
+
+    for (const ch of ['t', 'y', '5', '6', 'b', 'n', 'r', 'u', 'g', 'h']) {
+      const dg = resolveKeystrokeGuide(ch, 'ten');
+      assert.equal(EMOJI_RE.test(`${dg.pathLabel} ${dg.instruction}`), false, `Sin pictogramas emoji en "${ch}": ${dg.pathLabel}`);
+    }
 
     const spaceGuide = resolveKeystrokeGuide(' ', 'ten');
     assert.equal(spaceGuide.primaryKeyId, ' ');
@@ -209,7 +221,7 @@ describe('LifeStore: persistencia de curso y guia de mecanografia', () => {
     const validCourse = store.normalizeLearningProgress({
       typing: {
         pcExtraMode: 'curso',
-        completedCourseLessons: ['L1', 'L2'],
+        completedCourseLessons: ['L1', 'L2', 'INVALIDA', 'L99'],
       },
     } as never);
     assert.equal(validCourse.typing.pcExtraMode, 'curso');
@@ -226,14 +238,14 @@ describe('LifeStore: persistencia de curso y guia de mecanografia', () => {
           technique: 'desconocida' as never,
           courseLessonIdx: 99,
           courseDrillIdx: -4,
-          focusMode: 1 as never,
+          focusMode: 'false' as never,
         },
       },
     } as never);
     assert.equal(hydrated.modulePrefs.typing.technique, 'ten');
     assert.equal(hydrated.modulePrefs.typing.courseLessonIdx, 9);
     assert.equal(hydrated.modulePrefs.typing.courseDrillIdx, 0);
-    assert.equal(hydrated.modulePrefs.typing.focusMode, true);
+    assert.equal(hydrated.modulePrefs.typing.focusMode, false);
   });
 
   it('persiste preferencias de guia y aprueba lecciones del curso solo con >= 92% de precision', () => {

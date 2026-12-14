@@ -668,7 +668,9 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
         : base.typing.mobileExtraMode,
       keyErrors: normNumRecord(rTyp.keyErrors),
       completedIds: normStrArr(rTyp.completedIds, 300),
-      completedCourseLessons: normStrArr(rTyp.completedCourseLessons, 20),
+      completedCourseLessons: normStrArr(rTyp.completedCourseLessons, 20).filter((id) =>
+        VALID_COURSE_LESSON_IDS.has(id)
+      ),
       history: Array.isArray(rTyp.history) ? rTyp.history.slice(0, 40) : [],
     },
     language: {
@@ -979,7 +981,7 @@ function normalizeTypingPrefs(
       : base.technique,
     courseLessonIdx: clampInt(r.courseLessonIdx, 0, maxLesson, base.courseLessonIdx),
     courseDrillIdx: clampInt(r.courseDrillIdx, 0, 2, base.courseDrillIdx),
-    focusMode: r.focusMode !== undefined ? Boolean(r.focusMode) : base.focusMode,
+    focusMode: typeof r.focusMode === 'boolean' ? r.focusMode : base.focusMode,
   };
 }
 

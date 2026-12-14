@@ -704,6 +704,7 @@ export class TypingView {
             return `
               <button
                 type="button"
+                role="tab"
                 class="al-typ-lesson-pill ${active ? 'is-active' : ''} ${done ? 'is-done' : ''}"
                 data-course-lesson="${idx}"
                 aria-selected="${active}"
@@ -959,6 +960,7 @@ export class TypingView {
     const eff = resolveEffectiveDevice(pref);
     const pcMode = this.getActivePcMode();
     const mMode = this.getActiveMobileMode();
+    const isPcCourse = eff === 'pc' && pcMode === 'curso';
     const focusMode = eff === 'pc' && Boolean(prefs.focusMode);
 
     if (!this.targetText) this.resetRound(false);
@@ -1026,7 +1028,7 @@ export class TypingView {
           progressLabel: 'Dominio de Mecanografía',
           progressPct: typingPct,
           progressDetail: `Rondas guardadas: ${tProg.history.length} · Curso: ${completedCourseLessons.length}/10 lecciones`,
-          extraMetric: pcMode === 'curso' ? 'Meta curso: 92% precisión' : `Meta ${difficultyLabel(diff)}: ${goalWpm} PPM`,
+          extraMetric: isPcCourse ? 'Meta curso: 92% precisión' : `Meta ${difficultyLabel(diff)}: ${goalWpm} PPM`,
           difficultyHints: DIFFICULTY_HINTS,
         })}
 
@@ -1045,24 +1047,32 @@ export class TypingView {
           </div>
         </div>
 
-        ${renderTutorialBanner({
-          id: `typing:${activeTutKey}`,
-          moduleName: 'Mecanografía',
-          ...activeTut,
-        })}
+        ${
+          focusMode
+            ? ''
+            : renderTutorialBanner({
+                id: `typing:${activeTutKey}`,
+                moduleName: 'Mecanografía',
+                ...activeTut,
+              })
+        }
 
         <section class="al-panel al-typing-card">
-          ${eff === 'pc' && pcMode === 'curso' ? this.renderCoursePanelHtml(completedCourseLessons) : ''}
+          ${isPcCourse ? this.renderCoursePanelHtml(completedCourseLessons) : ''}
 
           <div class="al-typing-stats-row">
             <div class="al-typing-stats">
               <div>
-                <span>${pcMode === 'curso' ? 'Velocidad (libre en curso)' : `Velocidad (meta ${goalWpm})`}</span>
+                <span>${isPcCourse ? 'Velocidad (libre en curso)' : `Velocidad (meta ${goalWpm})`}</span>
                 <strong id="al-typ-wpm">${this.lastWpm} PPM</strong>
-                <progress class="al-didactic-meter al-typ-wpm-meter" id="al-typ-wpm-meter" value="${Math.min(goalWpm, this.lastWpm)}" max="${goalWpm}" aria-label="Velocidad frente a la meta"></progress>
+                ${
+                  isPcCourse
+                    ? ''
+                    : `<progress class="al-didactic-meter al-typ-wpm-meter" id="al-typ-wpm-meter" value="${Math.min(goalWpm, this.lastWpm)}" max="${goalWpm}" aria-label="Velocidad frente a la meta"></progress>`
+                }
               </div>
               <div>
-                <span>${pcMode === 'curso' ? 'Precisión (meta 92%)' : 'Precisión'}</span>
+                <span>${isPcCourse ? 'Precisión (meta 92%)' : 'Precisión'}</span>
                 <strong id="al-typ-acc">${this.lastAcc === null ? '—' : `${this.lastAcc}%`}</strong>
               </div>
               ${
@@ -1102,6 +1112,7 @@ export class TypingView {
               type="text"
               id="al-typ-input"
               class="al-typing-input"
+              aria-label="Campo de escritura de práctica"
               value="${esc(this.typedText)}"
               placeholder="${
                 eff === 'mobile' && mMode === 'sprint30'
@@ -1114,7 +1125,7 @@ export class TypingView {
               spellcheck="false"
               enterkeyhint="${eff === 'mobile' ? 'next' : 'done'}"
             />
-            <button type="button" class="al-btn" id="al-typ-restart">${Icons.refresh(15)}<span>${pcMode === 'curso' ? 'Reiniciar bloque' : 'Otro texto'}</span></button>
+            <button type="button" class="al-btn" id="al-typ-restart">${Icons.refresh(15)}<span>${isPcCourse ? 'Reiniciar bloque' : 'Otro texto'}</span></button>
           </div>
 
           ${
@@ -1126,15 +1137,14 @@ export class TypingView {
                   <input type="checkbox" id="al-finger-toggle" ${prefs.showFingerGuide ? 'checked' : ''} />
                   <span>Guía de dedo y teclado visual</span>
                 </label>
-                <button type="button" class="al-btn al-btn-sm ${this.warmupOpen ? 'al-btn-primary' : ''}" id="al-typ-warmup-toggle">
+                <button type="button" class="al-btn al-btn-sm ${this.warmupOpen ? 'al-btn-primary' : ''}" id="al-typ-warmup-toggle" aria-expanded="${this.warmupOpen}">
                   ${Icons.hand(14)}<span>${this.warmupOpen ? 'Cerrar colocación' : 'Coloca tus manos'}</span>
                 </button>
               </div>
               <span class="al-mono-pill" id="al-finger-hint">${esc(this.currentFingerHint(guide))}</span>
             </div>
             ${prefs.showFingerGuide ? `<div id="al-typ-move-wrap">${this.renderMoveStripHtml(guide)}</div>` : ''}
-            ${prefs.showFingerGuide ? this.renderPostureAndHandsHtml(guide) : ''}
-            ${prefs.showFingerGuide ? this.renderVirtualKeyboardHtml(guide) : ''}`
+            ${prefs.showFingerGuide ? this.renderPostureAndHandsHtml(guide, focusMode) : ''}`
               : ''
           }
 
@@ -1223,7 +1233,7 @@ export class TypingView {
     }
   }
 
-  private renderPostureAndHandsHtml(guide: KeystrokeGuide): string {
+  private renderPostureAndHandsHtml(guide: KeystrokeGuide, focusMode = false): string {
     const technique = this.getTechnique();
     const showHands = technique !== 'free';
 
@@ -1240,7 +1250,7 @@ export class TypingView {
       ${
         technique === 'large-hands'
           ? `
-        <details class="al-typ-posture al-typ-large-box" open>
+        <details class="al-typ-posture al-typ-large-box" ${focusMode ? '' : 'open'}>
           <summary>${Icons.hand(14)}<span>Ajustes para manos grandes con 10 dedos (3 puntos)</span></summary>
           <ul class="al-typ-posture-list">
             ${LARGE_HANDS_TIPS.map(
@@ -1263,7 +1273,13 @@ export class TypingView {
         }
       </div>
 
-      <details class="al-typ-posture">
+      ${this.renderVirtualKeyboardHtml(guide)}
+
+      ${
+        focusMode
+          ? ''
+          : `
+      <details class="al-typ-posture al-typ-posture-general">
         <summary>${Icons.activity(14)}<span>Postura al teclear (5 puntos)</span></summary>
         <ul class="al-typ-posture-list">
           ${POSTURE_TIPS.map(
@@ -1274,7 +1290,8 @@ export class TypingView {
             </li>`
           ).join('')}
         </ul>
-      </details>
+      </details>`
+      }
     `;
   }
 
@@ -1553,8 +1570,18 @@ export class TypingView {
 
     if (eff === 'pc' && this.warmupOpen) {
       this.warmupKeyHandler = (e: KeyboardEvent) => {
-        // Si el usuario ya enfocó el input principal, dejar que escriba libremente y cerrar calentamiento
-        if (document.activeElement === inputEl) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (document.querySelector('dialog[open]')) return;
+        const active = document.activeElement as HTMLElement | null;
+        if (
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.tagName === 'SELECT' ||
+            active.isContentEditable)
+        ) {
+          return;
+        }
         const norm = normalizePhysicalKey(e.key);
         if (!norm || !HOME_ROW_KEYS.includes(norm)) return;
         e.preventDefault();
@@ -1566,7 +1593,9 @@ export class TypingView {
           container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
           return;
         }
-        const chip = container.querySelector<HTMLElement>(`[data-warmup-key="${CSS.escape(norm)}"]`);
+        const chip = Array.from(container.querySelectorAll<HTMLElement>('[data-warmup-key]')).find(
+          (el) => el.dataset.warmupKey === norm
+        );
         if (chip) {
           chip.classList.add('is-placed');
           chip.innerHTML = Icons.check(12);
@@ -1589,6 +1618,7 @@ export class TypingView {
         const toggleBtn = container.querySelector<HTMLElement>('#al-typ-warmup-toggle');
         if (toggleBtn) {
           toggleBtn.classList.remove('al-btn-primary');
+          toggleBtn.setAttribute('aria-expanded', 'false');
           const lbl = toggleBtn.querySelector('span');
           if (lbl) lbl.textContent = 'Coloca tus manos';
         }
@@ -1599,12 +1629,16 @@ export class TypingView {
     if (eff === 'pc') {
       inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
         if (this.finished) return;
+        // Ignorar atajos (Ctrl+A/C/Z, Cmd+...) manteniendo AltGr (ctrlKey + altKey en Windows)
+        if ((e.ctrlKey && !e.altKey) || e.metaKey) return;
         const physicalId = normalizePhysicalKey(e.key);
         if (!physicalId || physicalId === 'backspace' || physicalId === 'enter') return;
         const expected = this.targetText[this.typedText.length] ?? '';
         if (!expected) return;
         const expectedGuide = resolveKeystrokeGuide(expected, this.getTechnique());
         if (expectedGuide.deadKey && physicalId === '´') return;
+        // En ESP LAA, ^ y ~ son teclas muertas que se confirman con espacio o la tecla siguiente
+        if (expected === '^' || expected === '~') return;
         if (e.key !== expected && expectedGuide.primaryKeyId && physicalId !== expectedGuide.primaryKeyId) {
           this.flashWrongKey(container, physicalId);
         }
@@ -1691,11 +1725,14 @@ export class TypingView {
       }
 
       if (val.length > this.typedText.length) {
-        this.totalKeystrokes += 1;
-        const pos = val.length - 1;
-        if (pos < this.targetText.length && val[pos] !== this.targetText[pos]) {
-          const expected = this.targetText[pos];
-          this.mistakeChars[expected] = (this.mistakeChars[expected] ?? 0) + 1;
+        const addedEnd = Math.min(val.length, this.targetText.length);
+        const addedCount = Math.max(1, val.length - this.typedText.length);
+        this.totalKeystrokes += addedCount;
+        for (let pos = this.typedText.length; pos < addedEnd; pos++) {
+          if (val[pos] !== this.targetText[pos]) {
+            const expected = this.targetText[pos];
+            this.mistakeChars[expected] = (this.mistakeChars[expected] ?? 0) + 1;
+          }
         }
       }
 

@@ -353,20 +353,20 @@ function oppositeShiftFor(finger: FingerZoneId): 'left' | 'right' | null {
   return null;
 }
 
-function directionArrow(dir: KeyDirection): string {
+function directionArrow(dir: KeyDirection, hand: 'left' | 'right' | 'both'): string {
   switch (dir) {
     case 'up':
       return '↑';
     case 'down':
       return '↓';
     case 'in':
-      return '→';
+      return hand === 'right' ? '←' : '→';
     case 'out':
-      return '→';
+      return hand === 'left' ? '←' : '→';
     case 'up-in':
-      return '↗';
+      return hand === 'right' ? '↑←' : '↑→';
     case 'down-in':
-      return '↘';
+      return hand === 'right' ? '↓←' : '↓→';
     default:
       return '';
   }
@@ -537,7 +537,7 @@ export function resolveKeystrokeGuide(char: string, technique: TypingTechnique):
     pathLabel = `${zone.homeLabel} (reposo)`;
     instruction = `${zone.label} ya descansa sobre ${zone.homeLabel}: pulsa sin mover el resto de la mano.`;
   } else {
-    const arrow = directionArrow(behavior.direction);
+    const arrow = directionArrow(behavior.direction, zone.hand);
     pathLabel = `${zone.homeLabel} → ${arrow} ${keyDisplay} → ${zone.homeLabel}`;
     instruction = `${zone.label}: ${directionVerb(behavior.direction)} de ${zone.homeLabel} a ${keyDisplay} y vuelve enseguida a ${zone.homeLabel}.`;
   }
@@ -709,7 +709,7 @@ export const TYPING_COURSE_LESSONS: readonly TypingCourseLesson[] = [
     order: 9,
     title: 'Mayúsculas con Shift alterno',
     subtitle: 'Siempre con el Shift de la mano contraria',
-    newKeys: ['Shift izq.', 'Shift der.'],
+    newKeys: ['Shift', 'A–Z'],
     allowedChars: 'asdfghjklñqwertyuiopzxcvbnm,.- ABCDEFGHIJKLMNÑOPQRSTUVWXYZ',
     anchorRule: 'Si la letra es de mano izquierda, sostén Shift derecho con meñique der.; si es de mano derecha, sostén Shift izquierdo.',
     targetAcc: 92,

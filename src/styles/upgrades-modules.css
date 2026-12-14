@@ -314,13 +314,43 @@
 /* Modo enfoque: oculta paneles superiores para ver texto, manos y teclado sin scroll */
 .al-typing-page.is-typing-focus .al-module-hero,
 .al-typing-page.is-typing-focus .al-didactic-bar,
-.al-typing-page.is-typing-focus .al-tutorial-banner,
-.al-typing-page.is-typing-focus .al-study-grid {
+.al-typing-page.is-typing-focus .al-tutorial-box,
+.al-typing-page.is-typing-focus .al-study-grid,
+.al-typing-page.is-typing-focus .al-typ-posture-general {
   display: none;
 }
 
 .al-typing-page.is-typing-focus .al-typing-toolbar {
+  margin-bottom: 6px;
+}
+
+.al-typing-page.is-typing-focus .al-typing-card {
+  padding: 12px 14px;
+}
+
+.al-typing-page.is-typing-focus .al-typ-course-panel {
+  padding: 8px 10px;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.al-typing-page.is-typing-focus .al-typ-hands {
+  margin-top: 6px;
+  padding: 4px 8px;
+}
+
+.al-typing-page.is-typing-focus .al-hands-svg {
+  max-width: 410px;
+}
+
+.al-typing-page.is-typing-focus .al-vkbd {
+  margin-top: 6px;
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+.al-typing-page.is-typing-focus .al-vkbd-key {
+  height: 32px;
 }
 
 .al-typing-stats-row {
@@ -411,7 +441,7 @@
 
 .al-typ-lesson-pill.is-done .al-typ-lesson-num {
   background: var(--accent-calm);
-  color: #ffffff;
+  color: var(--fz-ink-on-lit);
 }
 
 .al-typ-lesson-pill.is-active {
@@ -569,11 +599,11 @@
 .al-typ-warmup-key.is-placed {
   background: var(--accent-calm);
   border-color: var(--accent-calm);
-  color: #ffffff;
+  color: var(--fz-ink-on-lit);
 }
 
 .al-typ-warmup-key.is-placed.has-bump::after {
-  background: #ffffff;
+  background: var(--fz-ink-on-lit);
 }
 
 .al-typ-warmup-space {
@@ -610,10 +640,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--zone-soft, var(--bg-soft));
-  color: var(--zone-c, var(--ink-primary));
+  border: 1px solid var(--zone-c, var(--border-strong));
+  color: var(--ink-primary);
   font-size: 0.78rem;
   font-weight: 700;
 }
@@ -808,11 +839,26 @@
   box-shadow: inset 0 0 0 1.5px var(--zone-c, var(--accent-primary));
 }
 
+.al-vkbd.is-free-guide .al-vkbd-key:not(.is-target):not(.is-wrong):not(.is-warmup-done) {
+  border-top-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
 .al-vkbd-key.is-modifier {
   background: var(--zone-soft, var(--bg-soft));
-  border-color: var(--zone-c, var(--accent-primary));
-  border-style: dashed;
-  color: var(--zone-c, var(--accent-primary));
+  border: 2px dashed var(--zone-c, var(--accent-primary));
+  color: var(--ink-primary);
+}
+
+.al-vkbd-key[data-vkey='´'] .al-vkbd-main {
+  font-size: 1.15rem;
+  line-height: 1;
+  transform: translateY(3px);
+}
+
+.al-vkbd-key.is-modifier .al-vkbd-sub {
+  color: var(--ink-primary);
+  opacity: 0.9;
 }
 
 .al-vkbd-key.is-target {
@@ -834,13 +880,13 @@
 .al-vkbd-key.is-warmup-done {
   background: var(--accent-calm);
   border-color: var(--accent-calm);
-  color: #ffffff;
+  color: var(--fz-ink-on-lit);
 }
 
 .al-vkbd-key.is-wrong {
   background: var(--accent-danger);
   border-color: var(--accent-danger);
-  color: #ffffff;
+  color: var(--fz-ink-on-lit);
 }
 
 .al-vkbd-key.is-weak::before {
@@ -852,11 +898,6 @@
   height: 5px;
   border-radius: 999px;
   background: var(--accent-amber);
-}
-
-.al-vkbd.is-free-guide .al-vkbd-key {
-  border-top-color: var(--border-strong);
-  background: var(--bg-surface);
 }
 
 .al-vkbd.is-free-guide .al-vkbd-key.is-target {
