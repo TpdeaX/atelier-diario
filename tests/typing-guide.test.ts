@@ -1,5 +1,19 @@
-import { describe, it } from 'node:test';
+import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+
+const mem = new Map<string, string>();
+const g = globalThis as unknown as Record<string, unknown>;
+if (!g.localStorage) {
+  g.localStorage = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+  };
+}
+if (!g.window) {
+  g.window = globalThis;
+}
 
 import {
   ESP_LAA_ROWS,
@@ -10,6 +24,12 @@ import {
   normalizePhysicalKey,
   resolveKeystrokeGuide,
 } from '../src/data/TypingGuideData.ts';
+
+let store: typeof import('../src/state/LifeStore.ts');
+
+before(async () => {
+  store = await import('../src/state/LifeStore.ts');
+});
 
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
@@ -180,3 +200,68 @@ describe('TypingGuideData: curso progresivo de 10 lecciones', () => {
     });
   });
 });
+
+describe('LifeStore: persistencia de curso y guia de mecanografia', () => {
+  it('hidrata valores por defecto y normaliza perfiles antiguos o corruptos', () => {
+    const clean = store.normalizeLearningProgress(null);
+    assert.deepEqual(clean.typing.completedCourseLessons, []);
+
+    const validCourse = store.normalizeLearningProgress({
+      typing: {
+        pcExtraMode: 'curso',
+        completedCourseLessons: ['L1', 'L2'],
+      },
+    } as never);
+    assert.equal(validCourse.typing.pcExtraMode, 'curso');
+    assert.deepEqual(validCourse.typing.completedCourseLessons, ['L1', 'L2']);
+
+    const bad = store.normalizeLearningProgress({
+      typing: { pcExtraMode: 'invalido' as never },
+    } as never);
+    assert.equal(bad.typing.pcExtraMode, 'accents');
+
+    const hydrated = store.normalizeProfile({
+      modulePrefs: {
+        typing: {
+          technique: 'desconocida' as never,
+          courseLessonIdx: 99,
+          courseDrillIdx: -4,
+          focusMode: 1 as never,
+        },
+      },
+    } as never);
+    assert.equal(hydrated.modulePrefs.typing.technique, 'ten');
+    assert.equal(hydrated.modulePrefs.typing.courseLessonIdx, 9);
+    assert.equal(hydrated.modulePrefs.typing.courseDrillIdx, 0);
+    assert.equal(hydrated.modulePrefs.typing.focusMode, true);
+  });
+
+  it('persiste preferencias de guia y aprueba lecciones del curso solo con >= 92% de precision', () => {
+    const ls = store.lifeStore;
+    ls.updateModulePrefs('typing', {
+      technique: 'large-hands',
+      courseLessonIdx: 3,
+      courseDrillIdx: 1,
+      focusMode: true,
+    });
+    assert.equal(ls.get().modulePrefs.typing.technique, 'large-hands');
+    assert.equal(ls.get().modulePrefs.typing.courseLessonIdx, 3);
+    assert.equal(ls.get().modulePrefs.typing.courseDrillIdx, 1);
+    assert.equal(ls.get().modulePrefs.typing.focusMode, true);
+
+    assert.equal(ls.recordCourseLessonPass('L1', 90), false);
+    assert.equal(ls.get().progress.typing.completedCourseLessons.includes('L1'), false);
+
+    assert.equal(ls.recordCourseLessonPass('L1', 95), true);
+    assert.equal(ls.get().progress.typing.completedCourseLessons.includes('L1'), true);
+
+    // Repetir la misma leccion no la duplica
+    ls.recordCourseLessonPass('L1', 98);
+    const countL1 = ls.get().progress.typing.completedCourseLessons.filter((id) => id === 'L1').length;
+    assert.equal(countL1, 1);
+
+    // ID invalido no se registra
+    assert.equal(ls.recordCourseLessonPass('L99', 100), false);
+  });
+});
+

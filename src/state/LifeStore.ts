@@ -1,4 +1,5 @@
 import { cloudSync } from '../services/CloudSync.ts';
+import { TYPING_COURSE_LESSONS, type TypingTechnique } from '../data/TypingGuideData.ts';
 import type {
   AntiHabitEntry,
   BodyZoneId,
@@ -165,6 +166,10 @@ export function defaultModulePrefs(): ModulePreferences {
       mobileDrill: 'agile',
       sampleIdx: 0,
       showFingerGuide: true,
+      technique: 'ten',
+      courseLessonIdx: 0,
+      courseDrillIdx: 0,
+      focusMode: false,
     },
     language: {
       tab: 'ortho',
@@ -280,6 +285,7 @@ export function defaultLearningProgress(): LearningProgress {
       mobileExtraMode: 'agile',
       keyErrors: {},
       completedIds: [],
+      completedCourseLessons: [],
       history: [],
     },
     language: {
@@ -650,7 +656,7 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
           : {},
     },
     typing: {
-      pcExtraMode: ['accents', 'speed', 'classic', 'filas', 'codigo', 'regex', 'adaptativo'].includes(
+      pcExtraMode: ['curso', 'accents', 'speed', 'classic', 'filas', 'codigo', 'regex', 'adaptativo'].includes(
         String(rTyp.pcExtraMode)
       )
         ? (rTyp.pcExtraMode as LearningProgress['typing']['pcExtraMode'])
@@ -662,6 +668,7 @@ export function normalizeLearningProgress(raw: Partial<LearningProgress> | null 
         : base.typing.mobileExtraMode,
       keyErrors: normNumRecord(rTyp.keyErrors),
       completedIds: normStrArr(rTyp.completedIds, 300),
+      completedCourseLessons: normStrArr(rTyp.completedCourseLessons, 20),
       history: Array.isArray(rTyp.history) ? rTyp.history.slice(0, 40) : [],
     },
     language: {
@@ -951,6 +958,30 @@ function defaultProfile(): LifeProfile {
 const CALM_PATTERNS: CalmPatternId[] = ['478', 'box', 'sigh', 'exhale36', 'coherence'];
 const DRAWING_SYMMETRIES: DrawingSymmetry[] = ['none', 'vertical', 'radial4'];
 const DRAWING_GRIDS: DrawingGridMode[] = ['none', 'grid', 'perspective1', 'perspective2'];
+const TYPING_TECHNIQUES: TypingTechnique[] = ['ten', 'large-hands', 'free'];
+const VALID_COURSE_LESSON_IDS = new Set(TYPING_COURSE_LESSONS.map((l) => l.id));
+
+function normalizeTypingPrefs(
+  raw: Partial<ModulePreferences['typing']> | undefined,
+  base: ModulePreferences['typing']
+): ModulePreferences['typing'] {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const clampInt = (v: unknown, min: number, max: number, fb: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.floor(v))) : fb;
+  const maxLesson = Math.max(0, TYPING_COURSE_LESSONS.length - 1);
+  return {
+    pcDrill: r.pcDrill === 'speed' || r.pcDrill === 'classic' ? r.pcDrill : base.pcDrill,
+    mobileDrill: r.mobileDrill === 'orthowords' || r.mobileDrill === 'sprint30' ? r.mobileDrill : base.mobileDrill,
+    sampleIdx: clampInt(r.sampleIdx, 0, 9999, base.sampleIdx),
+    showFingerGuide: typeof r.showFingerGuide === 'boolean' ? r.showFingerGuide : base.showFingerGuide,
+    technique: TYPING_TECHNIQUES.includes(r.technique as TypingTechnique)
+      ? (r.technique as TypingTechnique)
+      : base.technique,
+    courseLessonIdx: clampInt(r.courseLessonIdx, 0, maxLesson, base.courseLessonIdx),
+    courseDrillIdx: clampInt(r.courseDrillIdx, 0, 2, base.courseDrillIdx),
+    focusMode: r.focusMode !== undefined ? Boolean(r.focusMode) : base.focusMode,
+  };
+}
 
 function normalizeCalmPrefs(
   raw: Partial<ModulePreferences['calm']> | undefined,
@@ -1036,7 +1067,7 @@ export function normalizeProfile(raw: Partial<LifeProfile> | null | undefined): 
       reader: { ...base.modulePrefs.reader, ...(mp.reader ?? {}) },
       studio: { ...base.modulePrefs.studio, ...(mp.studio ?? {}) },
       calligraphy: { ...base.modulePrefs.calligraphy, ...(mp.calligraphy ?? {}) },
-      typing: { ...base.modulePrefs.typing, ...(mp.typing ?? {}) },
+      typing: normalizeTypingPrefs(mp.typing, base.modulePrefs.typing),
       language: { ...base.modulePrefs.language, ...(mp.language ?? {}) },
       mindset: { ...base.modulePrefs.mindset, ...(mp.mindset ?? {}) },
       vault: { ...base.modulePrefs.vault, ...(mp.vault ?? {}) },
@@ -1243,6 +1274,18 @@ class LifeStore {
     }
     this.markHabit('typing');
     this.save();
+  }
+
+  public recordCourseLessonPass(lessonId: string, acc: number): boolean {
+    if (!VALID_COURSE_LESSON_IDS.has(lessonId)) return false;
+    const cleanAcc = Math.max(0, Math.min(100, Math.round(acc)));
+    if (cleanAcc < 92) return false;
+    const completed = this.profile.progress.typing.completedCourseLessons;
+    if (!completed.includes(lessonId)) {
+      completed.push(lessonId);
+    }
+    this.save();
+    return true;
   }
 
   public setReaderFontSize(px: number): void {
@@ -1596,8 +1639,9 @@ class LifeStore {
       }
       case 'typing': {
         const mode = p.deviceMode === 'mobile' ? pr.typing.mobileExtraMode : pr.typing.pcExtraMode;
+        const modeLabel = mode === 'curso' ? 'Curso 10 dedos' : `Modo ${mode}`;
         return {
-          label: `Mecanografía · Modo ${mode}`,
+          label: `Mecanografía · ${modeLabel}`,
           detail: `Récord PC ${p.stats.bestWpmPc} / Móvil ${p.stats.bestWpmMobile} PPM · ${diffName}`,
         };
       }
@@ -1825,6 +1869,18 @@ class LifeStore {
     this.profile.progress.typing.history = this.profile.progress.typing.history.slice(0, 30);
     this.markHabit('typing');
     this.save();
+  }
+
+  public recordCourseLessonPass(lessonId: string, acc: number): boolean {
+    if (!VALID_COURSE_LESSON_IDS.has(lessonId)) return false;
+    const cleanAcc = Math.max(0, Math.min(100, Math.round(acc)));
+    if (cleanAcc < 92) return false;
+    const completed = this.profile.progress.typing.completedCourseLessons;
+    if (!completed.includes(lessonId)) {
+      completed.push(lessonId);
+    }
+    this.save();
+    return true;
   }
 
   public recordOrthoResult(qId: string, correct: boolean): void {

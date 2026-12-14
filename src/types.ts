@@ -277,10 +277,11 @@ export interface LearningProgress {
     savedDrafts: Record<string, SavedCanvasStroke[]>;
   };
   typing: {
-    pcExtraMode: 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
+    pcExtraMode: 'curso' | 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
     mobileExtraMode: 'agile' | 'orthowords' | 'sprint30' | 'precision' | 'frases';
     keyErrors: Record<string, number>;
     completedIds: string[];
+    completedCourseLessons: string[];
     history: TypingHistoryEntry[];
   };
   language: {
@@ -576,6 +577,10 @@ export interface ModulePreferences {
     mobileDrill: 'agile' | 'orthowords' | 'sprint30';
     sampleIdx: number;
     showFingerGuide: boolean;
+    technique: 'ten' | 'large-hands' | 'free';
+    courseLessonIdx: number;
+    courseDrillIdx: number;
+    focusMode: boolean;
   };
   language: {
     tab: 'ortho' | 'vocab' | 'dict';
