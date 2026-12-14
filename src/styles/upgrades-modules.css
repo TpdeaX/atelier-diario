@@ -256,10 +256,436 @@
 
 /* ==================== MECANOGRAFIA ==================== */
 
+:root,
+:root[data-theme='day'] {
+  --fz-l-pinky: #be185d;
+  --fz-l-pinky-soft: rgba(190, 24, 93, 0.12);
+  --fz-l-ring: #b45309;
+  --fz-l-ring-soft: rgba(180, 83, 9, 0.13);
+  --fz-l-middle: #15803d;
+  --fz-l-middle-soft: rgba(21, 128, 61, 0.12);
+  --fz-l-index: #1d4ed8;
+  --fz-l-index-soft: rgba(29, 78, 216, 0.12);
+  --fz-thumb: #0f766e;
+  --fz-thumb-soft: rgba(15, 118, 110, 0.12);
+  --fz-r-index: #6d28d9;
+  --fz-r-index-soft: rgba(109, 40, 217, 0.12);
+  --fz-r-middle: #15803d;
+  --fz-r-middle-soft: rgba(21, 128, 61, 0.12);
+  --fz-r-ring: #b45309;
+  --fz-r-ring-soft: rgba(180, 83, 9, 0.13);
+  --fz-r-pinky: #be185d;
+  --fz-r-pinky-soft: rgba(190, 24, 93, 0.12);
+  --fz-ink-on-lit: #ffffff;
+}
+
+:root[data-theme='night'] {
+  --fz-l-pinky: #f472b6;
+  --fz-l-pinky-soft: rgba(244, 114, 182, 0.18);
+  --fz-l-ring: #fbbf24;
+  --fz-l-ring-soft: rgba(251, 191, 36, 0.18);
+  --fz-l-middle: #4ade80;
+  --fz-l-middle-soft: rgba(74, 222, 128, 0.17);
+  --fz-l-index: #60a5fa;
+  --fz-l-index-soft: rgba(96, 165, 250, 0.18);
+  --fz-thumb: #2dd4bf;
+  --fz-thumb-soft: rgba(45, 212, 191, 0.17);
+  --fz-r-index: #c084fc;
+  --fz-r-index-soft: rgba(192, 132, 252, 0.19);
+  --fz-r-middle: #4ade80;
+  --fz-r-middle-soft: rgba(74, 222, 128, 0.17);
+  --fz-r-ring: #fbbf24;
+  --fz-r-ring-soft: rgba(251, 191, 36, 0.18);
+  --fz-r-pinky: #f472b6;
+  --fz-r-pinky-soft: rgba(244, 114, 182, 0.18);
+  --fz-ink-on-lit: #0f1311;
+}
+
+[data-zone='l-pinky'] { --zone-c: var(--fz-l-pinky); --zone-soft: var(--fz-l-pinky-soft); }
+[data-zone='l-ring'] { --zone-c: var(--fz-l-ring); --zone-soft: var(--fz-l-ring-soft); }
+[data-zone='l-middle'] { --zone-c: var(--fz-l-middle); --zone-soft: var(--fz-l-middle-soft); }
+[data-zone='l-index'] { --zone-c: var(--fz-l-index); --zone-soft: var(--fz-l-index-soft); }
+[data-zone='thumb'] { --zone-c: var(--fz-thumb); --zone-soft: var(--fz-thumb-soft); }
+[data-zone='r-index'] { --zone-c: var(--fz-r-index); --zone-soft: var(--fz-r-index-soft); }
+[data-zone='r-middle'] { --zone-c: var(--fz-r-middle); --zone-soft: var(--fz-r-middle-soft); }
+[data-zone='r-ring'] { --zone-c: var(--fz-r-ring); --zone-soft: var(--fz-r-ring-soft); }
+[data-zone='r-pinky'] { --zone-c: var(--fz-r-pinky); --zone-soft: var(--fz-r-pinky-soft); }
+
+/* Modo enfoque: oculta paneles superiores para ver texto, manos y teclado sin scroll */
+.al-typing-page.is-typing-focus .al-module-hero,
+.al-typing-page.is-typing-focus .al-didactic-bar,
+.al-typing-page.is-typing-focus .al-tutorial-box,
+.al-typing-page.is-typing-focus .al-study-grid,
+.al-typing-page.is-typing-focus .al-typ-posture-general {
+  display: none;
+}
+
+.al-typing-page.is-typing-focus .al-typing-toolbar {
+  margin-bottom: 6px;
+}
+
+.al-typing-page.is-typing-focus .al-typing-card {
+  padding: 12px 14px;
+}
+
+.al-typing-page.is-typing-focus .al-typ-course-panel {
+  padding: 8px 10px;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.al-typing-page.is-typing-focus .al-typ-hands {
+  margin-top: 6px;
+  padding: 4px 8px;
+}
+
+.al-typing-page.is-typing-focus .al-hands-svg {
+  max-width: 410px;
+}
+
+.al-typing-page.is-typing-focus .al-vkbd {
+  margin-top: 6px;
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+.al-typing-page.is-typing-focus .al-vkbd-key {
+  height: 32px;
+}
+
+.al-typing-stats-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.al-typing-stats-row .al-typing-stats {
+  flex: 1 1 420px;
+}
+
+.al-typ-focus-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.al-typ-focus-btn.is-active {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
 .al-typ-wpm-meter {
   display: block;
   width: 100%;
   margin-top: 4px;
+}
+
+/* Curso progresivo 10 dedos */
+.al-typ-course-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.al-typ-course-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.al-typ-course-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.94rem;
+}
+
+.al-typ-lesson-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 6px;
+}
+
+.al-typ-lesson-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 180ms ease-out, background-color 180ms ease-out, color 180ms ease-out;
+}
+
+.al-typ-lesson-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.al-typ-lesson-pill.is-done {
+  border-color: var(--accent-calm);
+}
+
+.al-typ-lesson-pill.is-done .al-typ-lesson-num {
+  background: var(--accent-calm);
+  color: var(--fz-ink-on-lit);
+}
+
+.al-typ-lesson-pill.is-active {
+  border-color: var(--accent-primary);
+  background: var(--isom-course-soft, var(--bg-soft));
+  color: var(--ink-primary);
+}
+
+.al-typ-lesson-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.al-typ-lesson-keys {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.al-typ-course-brief {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.al-typ-course-rule {
+  flex: 1 1 320px;
+}
+
+.al-typ-course-rule p {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.al-typ-rule-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-primary);
+}
+
+.al-typ-drill-tabs {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* Calentamiento interactivo "Coloca tus manos" */
+.al-typ-warmup {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.al-typ-warmup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.al-typ-warmup-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92rem;
+  color: var(--ink-primary);
+}
+
+.al-typ-warmup-head p {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+}
+
+.al-typ-warmup-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.al-typ-warmup-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.al-typ-warmup-group small {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.al-typ-warmup-row {
+  display: flex;
+  gap: 6px;
+}
+
+.al-typ-warmup-key {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out;
+}
+
+.al-typ-warmup-key.has-bump::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-primary);
+}
+
+.al-typ-warmup-key.is-placed {
+  background: var(--accent-calm);
+  border-color: var(--accent-calm);
+  color: var(--fz-ink-on-lit);
+}
+
+.al-typ-warmup-key.is-placed.has-bump::after {
+  background: var(--fz-ink-on-lit);
+}
+
+.al-typ-warmup-space {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  margin-top: 16px;
+}
+
+/* Tira de movimiento en vivo */
+.al-typ-move-strip {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--zone-c, var(--accent-primary));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.al-typ-move-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.al-typ-zone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--zone-soft, var(--bg-soft));
+  border: 1px solid var(--zone-c, var(--border-strong));
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.al-typ-zone-badge.is-neutral {
+  background: var(--bg-soft);
+  color: var(--ink-secondary);
+}
+
+.al-typ-zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--zone-c, var(--accent-primary));
+}
+
+.al-typ-path-pill {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.al-typ-move-text {
+  font-size: 0.86rem;
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.al-typ-large-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 0.81rem;
+  color: var(--ink-secondary);
 }
 
 .al-typ-technique {
@@ -270,9 +696,10 @@
   margin-top: 10px;
 }
 
+/* Manos anatómicas SVG */
 .al-typ-hands {
   margin-top: 10px;
-  padding: 10px;
+  padding: 8px 10px;
   border-radius: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -286,43 +713,197 @@
 .al-hands-svg {
   display: block;
   width: 100%;
-  max-width: 520px;
+  max-width: 540px;
+  height: auto;
   margin-inline: auto;
-}
-
-.al-hand-finger rect {
-  fill: var(--bg-soft);
-  stroke: var(--border-strong);
-  stroke-width: 2;
-  transition: fill 150ms ease-out, stroke 150ms ease-out;
-}
-
-.al-hand-finger text {
-  font-size: 10px;
-  font-weight: 600;
-  fill: var(--ink-secondary);
-}
-
-.al-hand-finger.is-lit rect {
-  fill: var(--accent-primary);
-  stroke: var(--accent-primary);
-}
-
-.al-hand-finger.is-lit text {
-  fill: var(--ink-primary);
 }
 
 .al-hand-palm {
   fill: var(--bg-soft);
   stroke: var(--border-strong);
+  stroke-width: 1.8;
+}
+
+.al-hand-finger .al-hand-pill {
+  fill: var(--zone-soft, var(--bg-soft));
+  stroke: var(--zone-c, var(--border-strong));
   stroke-width: 2;
+  transition: fill 180ms ease-out, stroke 180ms ease-out, opacity 180ms ease-out;
+}
+
+.al-hand-finger .al-hand-home-key {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  fill: var(--zone-c, var(--ink-primary));
+  transition: fill 180ms ease-out;
+}
+
+.al-hand-finger .al-hand-finger-lbl {
+  font-size: 9px;
+  font-weight: 600;
+  fill: var(--ink-secondary);
+  transition: fill 180ms ease-out;
+}
+
+.al-hand-bump {
+  stroke: var(--zone-c, var(--accent-primary));
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.al-hand-finger.is-lit .al-hand-pill {
+  fill: var(--zone-c, var(--accent-primary));
+  stroke: var(--zone-c, var(--accent-primary));
+}
+
+.al-hand-finger.is-lit .al-hand-home-key,
+.al-hand-finger.is-lit .al-hand-finger-lbl {
+  fill: var(--fz-ink-on-lit);
+}
+
+.al-hand-finger.is-lit .al-hand-bump {
+  stroke: var(--fz-ink-on-lit);
+}
+
+.al-hand-finger.is-mod-lit .al-hand-pill {
+  fill: var(--zone-soft, var(--bg-soft));
+  stroke: var(--zone-c, var(--accent-primary));
+  stroke-width: 3;
+  stroke-dasharray: 4 2;
 }
 
 .al-hand-title {
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   fill: var(--ink-muted);
+}
+
+/* Teclado ESP LAA de 5 filas con zonas de color */
+.al-vkbd-key {
+  position: relative;
+  min-width: 36px;
+  flex: 0 1 42px;
+  height: 36px;
+  padding: 2px 5px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-subtle);
+  border-top: 3px solid var(--zone-c, var(--border-strong));
+  background: var(--bg-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  user-select: none;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out, transform 160ms ease-out;
+}
+
+.al-vkbd-key.w-md { flex: 0 1 58px; min-width: 48px; font-size: 0.68rem; }
+.al-vkbd-key.w-lg { flex: 0 1 74px; min-width: 60px; font-size: 0.68rem; }
+.al-vkbd-key.w-xl { flex: 0 1 86px; min-width: 68px; font-size: 0.68rem; }
+.al-vkbd-key.w-space { flex: 0 1 250px; min-width: 170px; font-size: 0.72rem; letter-spacing: 0.06em; }
+
+.al-vkbd-sub {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 0.56rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+
+.al-vkbd-key.is-home {
+  background: var(--zone-soft, var(--bg-soft));
+}
+
+.al-vkbd-key.has-bump::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--zone-c, var(--ink-secondary));
+}
+
+.al-vkbd-key.is-origin {
+  border-color: var(--zone-c, var(--accent-primary));
+  box-shadow: inset 0 0 0 1.5px var(--zone-c, var(--accent-primary));
+}
+
+.al-vkbd.is-free-guide .al-vkbd-key:not(.is-target):not(.is-wrong):not(.is-warmup-done) {
+  border-top-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.al-vkbd-key.is-modifier {
+  background: var(--zone-soft, var(--bg-soft));
+  border: 2px dashed var(--zone-c, var(--accent-primary));
+  color: var(--ink-primary);
+}
+
+.al-vkbd-key[data-vkey='´'] .al-vkbd-main {
+  font-size: 1.15rem;
+  line-height: 1;
+  transform: translateY(3px);
+}
+
+.al-vkbd-key.is-modifier .al-vkbd-sub {
+  color: var(--ink-primary);
+  opacity: 0.9;
+}
+
+.al-vkbd-key.is-target {
+  background: var(--zone-c, var(--accent-primary));
+  border-color: var(--zone-c, var(--accent-primary));
+  color: var(--fz-ink-on-lit);
+  transform: translateY(-2px);
+}
+
+.al-vkbd-key.is-target .al-vkbd-sub {
+  color: var(--fz-ink-on-lit);
+  opacity: 0.85;
+}
+
+.al-vkbd-key.is-target.has-bump::after {
+  background: var(--fz-ink-on-lit);
+}
+
+.al-vkbd-key.is-warmup-done {
+  background: var(--accent-calm);
+  border-color: var(--accent-calm);
+  color: var(--fz-ink-on-lit);
+}
+
+.al-vkbd-key.is-wrong {
+  background: var(--accent-danger);
+  border-color: var(--accent-danger);
+  color: var(--fz-ink-on-lit);
+}
+
+.al-vkbd-key.is-weak::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent-amber);
+}
+
+.al-vkbd.is-free-guide .al-vkbd-key.is-target {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-ink);
 }
 
 .al-typ-posture {
@@ -330,6 +911,10 @@
   border-radius: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
+}
+
+.al-typ-large-box {
+  border-color: var(--accent-calm);
 }
 
 .al-typ-posture summary {
@@ -370,6 +955,12 @@
   flex: none;
   margin-top: 1px;
   color: var(--accent-primary);
+}
+
+.al-btn-sm {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
 }
 
 /* ==================== ORATORIA: GUIAS DE DICCION ==================== */
@@ -464,6 +1055,8 @@
   .al-dg-breath { animation-name: alDgBreathFade; }
   .al-dg-wave { animation-name: alDgWaveFade; }
   .al-canvas-panel.is-sheet { animation: alModFade 200ms ease-out; }
-  .al-hand-finger rect,
-  .al-tone-step { transition: none; }
+  .al-vkbd-key.is-target { transform: none; }
+  .al-vkbd-key { transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out; }
+  .al-hand-finger .al-hand-pill { transition: fill 180ms ease-out, stroke 180ms ease-out, opacity 180ms ease-out; }
+  .al-tone-step { transition: opacity 180ms ease-out; }
 }
