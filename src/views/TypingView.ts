@@ -1,4 +1,17 @@
 import { Icons } from '../icons';
+import {
+  ESP_LAA_ROWS,
+  FINGER_ZONES,
+  HOME_ROW_KEYS,
+  LARGE_HANDS_TIPS,
+  TYPING_COURSE_LESSONS,
+  normalizePhysicalKey,
+  resolveKeystrokeGuide,
+  type FingerZoneId,
+  type KeystrokeGuide,
+  type TypingCourseLesson,
+  type TypingTechnique,
+} from '../data/TypingGuideData';
 import { lifeStore } from '../state/LifeStore';
 import { DeviceProfile, DifficultyLevel } from '../types';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
@@ -6,10 +19,11 @@ import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '
 
 type PcDrill = 'accents' | 'speed' | 'classic';
 type MobileDrill = 'agile' | 'orthowords' | 'sprint30';
-type PcMode = 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
+type PcMode = 'curso' | 'accents' | 'speed' | 'classic' | 'filas' | 'codigo' | 'regex' | 'adaptativo';
 type MobileMode = 'agile' | 'orthowords' | 'sprint30' | 'precision' | 'frases';
 
 const PC_MODE_LABELS: Record<PcMode, string> = {
+  curso: 'Curso 10 dedos',
   accents: 'Con tildes',
   speed: 'Velocidad pura',
   classic: 'Párrafo clásico',
@@ -40,6 +54,17 @@ const DIFFICULTY_HINTS: Record<DifficultyLevel, string> = {
 };
 
 const TYPING_TUTORIALS: Record<string, Omit<SectionTutorialSpec, 'id' | 'moduleName'>> = {
+  'pc:curso': {
+    sectionName: 'PC · Curso 10 dedos',
+    summary: 'Aprende paso a paso dónde poner los dedos (A S D F · J K L Ñ), qué dedo sale a cada tecla y cómo volver a la fila base.',
+    steps: [
+      'Usa "Coloca tus manos" para ubicar los índices sobre los relieves táctiles de F y J antes de empezar.',
+      'Sigue el color compartido entre el dedo en las manos y su zona en el teclado ESP LAA.',
+      'Prioriza 92% de precisión sin preocuparte por la velocidad: la memoria muscular acelera sola.',
+      'Completa los 3 bloques de cada lección y avanza de la 1 a la 10 a tu ritmo.',
+    ],
+    tip: 'Si tienes manos grandes, activa "10 dedos · manos grandes" para mantener la guía completa con consejos de curvatura y alcance cómodo.',
+  },
   'pc:accents': {
     sectionName: 'PC · Con tildes',
     summary: 'Entrena precisión ortográfica con tildes, diéresis, eñe y signos de apertura.',
@@ -164,7 +189,7 @@ const TYPING_TUTORIALS: Record<string, Omit<SectionTutorialSpec, 'id' | 'moduleN
   },
 };
 
-const PC_TEXTS: Record<Exclude<PcMode, 'adaptativo'>, string[]> = {
+const PC_TEXTS: Record<Exclude<PcMode, 'adaptativo' | 'curso'>, string[]> = {
   accents: [
     'La práctica constante convierte el esfuerzo lento en fluidez natural y segura.',
     'Escribir sin mirar el teclado libera tu atención para pensar con más claridad.',
@@ -402,34 +427,6 @@ const SPRINT_WORDS = [
   'ventana', 'mesa', 'silla', 'lámpara', 'reloj', 'taza', 'café', 'silencio',
 ];
 
-const FINGER_HINTS: Record<string, string> = {
-  a: 'Meñique izq.', q: 'Meñique izq.', z: 'Meñique izq.',
-  s: 'Anular izq.', w: 'Anular izq.', x: 'Anular izq.',
-  d: 'Medio izq.', e: 'Medio izq.', c: 'Medio izq.',
-  f: 'Índice izq.', r: 'Índice izq.', t: 'Índice izq.', g: 'Índice izq.', v: 'Índice izq.', b: 'Índice izq.',
-  j: 'Índice der.', y: 'Índice der.', u: 'Índice der.', h: 'Índice der.', n: 'Índice der.', m: 'Índice der.',
-  k: 'Medio der.', i: 'Medio der.', ',': 'Medio der.',
-  l: 'Anular der.', o: 'Anular der.', '.': 'Anular der.',
-  ñ: 'Meñique der.', p: 'Meñique der.', '-': 'Meñique der.',
-  ' ': 'Pulgar (Espacio)',
-  '1': 'Meñique izq.', '2': 'Anular izq.', '3': 'Medio izq.', '4': 'Índice izq.', '5': 'Índice izq.',
-  '6': 'Índice der.', '7': 'Índice der.', '8': 'Medio der.', '9': 'Anular der.', '0': 'Meñique der.',
-};
-
-/** Dedos de la técnica de 10 dedos; `key` coincide con el texto de FINGER_HINTS. */
-const HAND_FINGERS: { id: string; label: string; hint: string; x: number; top: number; h: number }[] = [
-  { id: 'izq-meñique', label: 'Meñique', hint: 'Meñique izq.', x: 18, top: 52, h: 46 },
-  { id: 'izq-anular', label: 'Anular', hint: 'Anular izq.', x: 56, top: 34, h: 64 },
-  { id: 'izq-medio', label: 'Medio', hint: 'Medio izq.', x: 94, top: 24, h: 74 },
-  { id: 'izq-índice', label: 'Índice', hint: 'Índice izq.', x: 132, top: 34, h: 64 },
-  { id: 'izq-pulgar', label: 'Pulgar', hint: 'Pulgar (Espacio)', x: 172, top: 70, h: 42 },
-  { id: 'der-pulgar', label: 'Pulgar', hint: 'Pulgar (Espacio)', x: 242, top: 70, h: 42 },
-  { id: 'der-índice', label: 'Índice', hint: 'Índice der.', x: 282, top: 34, h: 64 },
-  { id: 'der-medio', label: 'Medio', hint: 'Medio der.', x: 320, top: 24, h: 74 },
-  { id: 'der-anular', label: 'Anular', hint: 'Anular der.', x: 358, top: 34, h: 64 },
-  { id: 'der-meñique', label: 'Meñique', hint: 'Meñique der.', x: 396, top: 52, h: 46 },
-];
-
 const POSTURE_TIPS: { title: string; detail: string }[] = [
   { title: 'Espalda apoyada', detail: 'Siéntate al fondo de la silla, con la espalda recta y los hombros sueltos.' },
   { title: 'Codos a 90°', detail: 'Antebrazos paralelos al suelo; los codos cerca del cuerpo.' },
@@ -438,11 +435,32 @@ const POSTURE_TIPS: { title: string; detail: string }[] = [
   { title: 'Pies apoyados', detail: 'Ambos pies planos en el suelo, rodillas a unos 90°.' },
 ];
 
-const VKBD_ROWS: string[][] = [
-  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ñ'],
-  ['z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-'],
-  [' '],
+interface HandFingerGeom {
+  zone: FingerZoneId;
+  hand: 'left' | 'right';
+  homeTag: string;
+  label: string;
+  cx: number;
+  y: number;
+  w: number;
+  h: number;
+  tilt?: number;
+  hasBump?: boolean;
+}
+
+const HAND_SVG_FINGERS: readonly HandFingerGeom[] = [
+  // Mano izquierda (Meñique -> Pulgar)
+  { zone: 'l-pinky', hand: 'left', homeTag: 'A', label: 'Meñ.', cx: 46, y: 50, w: 28, h: 64, tilt: -5 },
+  { zone: 'l-ring', hand: 'left', homeTag: 'S', label: 'Anu.', cx: 82, y: 26, w: 30, h: 86, tilt: -2 },
+  { zone: 'l-middle', hand: 'left', homeTag: 'D', label: 'Med.', cx: 120, y: 16, w: 31, h: 96, tilt: 0 },
+  { zone: 'l-index', hand: 'left', homeTag: 'F', label: 'Índ.', cx: 158, y: 28, w: 30, h: 84, tilt: 3, hasBump: true },
+  { zone: 'thumb', hand: 'left', homeTag: 'ESP', label: 'Pulg.', cx: 204, y: 76, w: 28, h: 52, tilt: 28 },
+  // Mano derecha (Pulgar -> Meñique)
+  { zone: 'thumb', hand: 'right', homeTag: 'ESP', label: 'Pulg.', cx: 356, y: 76, w: 28, h: 52, tilt: -28 },
+  { zone: 'r-index', hand: 'right', homeTag: 'J', label: 'Índ.', cx: 402, y: 28, w: 30, h: 84, tilt: -3, hasBump: true },
+  { zone: 'r-middle', hand: 'right', homeTag: 'K', label: 'Med.', cx: 440, y: 16, w: 31, h: 96, tilt: 0 },
+  { zone: 'r-ring', hand: 'right', homeTag: 'L', label: 'Anu.', cx: 478, y: 26, w: 30, h: 86, tilt: 2 },
+  { zone: 'r-pinky', hand: 'right', homeTag: 'Ñ', label: 'Meñ.', cx: 514, y: 50, w: 28, h: 64, tilt: 5 },
 ];
 
 function normalizeKey(ch: string): string {
@@ -495,8 +513,12 @@ export class TypingView {
 
   private lastWpm = 0;
   private lastAcc: number | null = null;
-  /** 'ten' ilumina el dedo que toca; 'free' deja que cada quien use los dedos que le sean cómodos. */
-  private technique: 'ten' | 'free' = 'ten';
+
+  private warmupOpen = false;
+  private warmupDoneSession = false;
+  private warmupPressed = new Set<string>();
+  private warmupKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private wrongKeyTimer = 0;
 
   constructor() {
     this.resetRound(false);
@@ -510,6 +532,31 @@ export class TypingView {
   private getActiveMobileMode(): MobileMode {
     const prof = lifeStore.get();
     return prof.progress.typing.mobileExtraMode ?? prof.modulePrefs.typing.mobileDrill ?? 'agile';
+  }
+
+  private getTechnique(): TypingTechnique {
+    return lifeStore.get().modulePrefs.typing.technique ?? 'ten';
+  }
+
+  private getCurrentCourseLesson(): TypingCourseLesson {
+    const idx = lifeStore.get().modulePrefs.typing.courseLessonIdx ?? 0;
+    return TYPING_COURSE_LESSONS[Math.max(0, Math.min(TYPING_COURSE_LESSONS.length - 1, idx))];
+  }
+
+  private getCurrentGuide(): KeystrokeGuide {
+    const nextChar = this.finished ? '' : (this.targetText[this.typedText.length] ?? '');
+    return resolveKeystrokeGuide(nextChar, this.getTechnique());
+  }
+
+  private detachTransientListeners(): void {
+    if (this.warmupKeyHandler) {
+      document.removeEventListener('keydown', this.warmupKeyHandler);
+      this.warmupKeyHandler = null;
+    }
+    if (this.wrongKeyTimer) {
+      window.clearTimeout(this.wrongKeyTimer);
+      this.wrongKeyTimer = 0;
+    }
   }
 
   private getTopWeakKeys(limit = 6): [string, number][] {
@@ -577,7 +624,12 @@ export class TypingView {
 
     if (eff === 'pc') {
       const pcMode = this.getActivePcMode();
-      if (pcMode === 'adaptativo') {
+      if (pcMode === 'curso') {
+        const lesson = this.getCurrentCourseLesson();
+        const drillIdx = Math.max(0, Math.min(lesson.drills.length - 1, prefs.courseDrillIdx ?? 0));
+        this.targetText = lesson.drills[drillIdx];
+        this.currentSampleId = `pc:curso:${lesson.id}:${drillIdx}`;
+      } else if (pcMode === 'adaptativo') {
         this.targetText = this.buildAdaptiveText(prefs.sampleIdx);
         this.currentSampleId = `pc:adaptativo:${prefs.sampleIdx % 8}`;
       } else {
@@ -601,9 +653,199 @@ export class TypingView {
     }
   }
 
-  private renderVirtualKeyboardHtml(): string {
-    const nextChar = this.targetText[this.typedText.length] ?? '';
-    const targetNorm = normalizeKey(nextChar);
+  private getModifierKeyIds(guide: KeystrokeGuide): Set<string> {
+    const mods = new Set<string>();
+    if (this.finished) return mods;
+    if (guide.needsShift === 'left') mods.add('shift-l');
+    if (guide.needsShift === 'right') mods.add('shift-r');
+    if (guide.deadKey === 'acute') mods.add('´');
+    if (guide.deadKey === 'diaeresis') {
+      mods.add('´');
+      mods.add('shift-l');
+    }
+    return mods;
+  }
+
+  private getModifierFingerZones(guide: KeystrokeGuide): Set<FingerZoneId> {
+    const zones = new Set<FingerZoneId>();
+    if (this.finished || this.getTechnique() === 'free') return zones;
+    if (guide.needsShift === 'left') zones.add('l-pinky');
+    if (guide.needsShift === 'right') zones.add('r-pinky');
+    if (guide.deadKey === 'acute') zones.add('r-pinky');
+    if (guide.deadKey === 'diaeresis') {
+      zones.add('r-pinky');
+      zones.add('l-pinky');
+    }
+    if (guide.fingerId) zones.delete(guide.fingerId);
+    return zones;
+  }
+
+  private renderCoursePanelHtml(completedLessons: string[]): string {
+    const prefs = lifeStore.get().modulePrefs.typing;
+    const lesson = this.getCurrentCourseLesson();
+    const drillIdx = Math.max(0, Math.min(lesson.drills.length - 1, prefs.courseDrillIdx ?? 0));
+    const completedSet = new Set(completedLessons);
+
+    return `
+      <div class="al-typ-course-panel" aria-label="Curso progresivo de 10 dedos">
+        <div class="al-typ-course-head">
+          <div class="al-typ-course-title">
+            <span class="al-mono-pill">Lección ${lesson.order}/10</span>
+            <strong>${esc(lesson.title)}</strong>
+            <span class="al-muted">· ${esc(lesson.subtitle)}</span>
+          </div>
+          <span class="al-mono-pill">${completedLessons.length}/10 aprobadas · Meta ${lesson.targetAcc}% precisión</span>
+        </div>
+
+        <div class="al-typ-lesson-strip" role="tablist" aria-label="Lecciones del curso 10 dedos">
+          ${TYPING_COURSE_LESSONS.map((item, idx) => {
+            const active = item.id === lesson.id;
+            const done = completedSet.has(item.id);
+            return `
+              <button
+                type="button"
+                class="al-typ-lesson-pill ${active ? 'is-active' : ''} ${done ? 'is-done' : ''}"
+                data-course-lesson="${idx}"
+                aria-selected="${active}"
+                title="${esc(`${item.order}. ${item.title} (${item.newKeys.join(', ')})`)}"
+              >
+                <span class="al-typ-lesson-num">${done ? Icons.check(12) : item.order}</span>
+                <span class="al-typ-lesson-keys">${esc(item.newKeys.slice(0, 3).join(' '))}</span>
+              </button>`;
+          }).join('')}
+        </div>
+
+        <div class="al-typ-course-brief">
+          <div class="al-typ-course-rule">
+            <span class="al-typ-rule-tag">Regla de posición y regreso</span>
+            <p>${esc(lesson.anchorRule)}</p>
+          </div>
+          <div class="al-typ-drill-tabs" role="group" aria-label="Bloques de práctica">
+            ${lesson.drills
+              .map(
+                (_, i) => `
+                <button
+                  type="button"
+                  class="al-seg-btn ${i === drillIdx ? 'is-active' : ''}"
+                  data-course-drill="${i}"
+                >Bloque ${i + 1}/3</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderWarmupPanelHtml(): string {
+    const leftKeys = HOME_ROW_KEYS.slice(0, 4);
+    const rightKeys = HOME_ROW_KEYS.slice(4);
+    const placedCount = HOME_ROW_KEYS.filter((k) => this.warmupPressed.has(k)).length;
+    const renderKeyChip = (k: string): string => {
+      const placed = this.warmupPressed.has(k);
+      const isBump = k === 'f' || k === 'j';
+      return `
+        <span class="al-typ-warmup-key ${placed ? 'is-placed' : ''} ${isBump ? 'has-bump' : ''}" data-warmup-key="${esc(k)}">
+          ${placed ? Icons.check(12) : esc(k.toUpperCase())}
+        </span>`;
+    };
+
+    return `
+      <div class="al-typ-warmup" id="al-typ-warmup" role="region" aria-label="Calentamiento de colocación inicial">
+        <div class="al-typ-warmup-head">
+          <div>
+            <strong>${Icons.hand(15)}<span>Coloca tus manos en la fila base (${placedCount}/8)</span></strong>
+            <p class="al-muted">Apoya los índices sobre los relieves táctiles de <strong>F</strong> y <strong>J</strong> y pulsa las 8 teclas base en tu teclado para confirmar la postura.</p>
+          </div>
+          <button type="button" class="al-btn" id="al-typ-warmup-skip">Omitir</button>
+        </div>
+        <div class="al-typ-warmup-keys">
+          <div class="al-typ-warmup-group" aria-label="Mano izquierda">
+            <small>Mano izq.</small>
+            <div class="al-typ-warmup-row">${leftKeys.map(renderKeyChip).join('')}</div>
+          </div>
+          <span class="al-typ-warmup-space">Pulgares · ESPACIO</span>
+          <div class="al-typ-warmup-group" aria-label="Mano derecha">
+            <small>Mano der.</small>
+            <div class="al-typ-warmup-row">${rightKeys.map(renderKeyChip).join('')}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderMoveStripHtml(guide: KeystrokeGuide): string {
+    const zone = guide.fingerId ? FINGER_ZONES[guide.fingerId] : null;
+    const zoneAttr = guide.fingerId ? `data-zone="${esc(guide.fingerId)}"` : '';
+    return `
+      <div class="al-typ-move-strip" id="al-typ-move-strip" ${zoneAttr}>
+        <div class="al-typ-move-main">
+          ${
+            zone
+              ? `<span class="al-typ-zone-badge" data-zone="${esc(zone.id)}"><span class="al-typ-zone-dot"></span>${esc(zone.label)}</span>`
+              : `<span class="al-typ-zone-badge is-neutral">Sin guía de dedos</span>`
+          }
+          <span class="al-typ-path-pill">${esc(guide.pathLabel)}</span>
+          <span class="al-typ-move-text">${esc(guide.instruction)}</span>
+        </div>
+        ${
+          guide.largeHandsTip
+            ? `<div class="al-typ-large-hint">${Icons.hand(14)}<span>${esc(guide.largeHandsTip)}</span></div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  private renderHandsSvg(guide: KeystrokeGuide): string {
+    const activeZone = this.finished ? null : guide.fingerId;
+    const modZones = this.getModifierFingerZones(guide);
+
+    const fingersHtml = HAND_SVG_FINGERS.map((f) => {
+      const isLit = !this.warmupOpen && activeZone === f.zone;
+      const isMod = !this.warmupOpen && modZones.has(f.zone);
+      const isWarmupPlaced = this.warmupOpen && HOME_ROW_KEYS.includes(f.homeTag.toLowerCase()) && this.warmupPressed.has(f.homeTag.toLowerCase());
+      const cls = [
+        'al-hand-finger',
+        isLit ? 'is-lit' : '',
+        isMod ? 'is-mod-lit' : '',
+        isWarmupPlaced ? 'is-lit' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const x = f.cx - f.w / 2;
+      const rot = f.tilt ? `transform="rotate(${f.tilt} ${f.cx} ${f.y + f.h})"` : '';
+      const bump = f.hasBump
+        ? `<line class="al-hand-bump" x1="${f.cx - 6}" y1="${f.y + 30}" x2="${f.cx + 6}" y2="${f.y + 30}"></line>`
+        : '';
+      return `
+        <g class="${cls}" data-zone="${esc(f.zone)}" data-home-key="${esc(f.homeTag.toLowerCase())}" ${rot}>
+          <rect class="al-hand-pill" x="${x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${Math.round(f.w / 2)}"></rect>
+          <text class="al-hand-home-key" x="${f.cx}" y="${f.y + 21}" text-anchor="middle">${esc(f.homeTag)}</text>
+          ${bump}
+          <text class="al-hand-finger-lbl" x="${f.cx}" y="${f.y + f.h - 10}" text-anchor="middle">${esc(f.label)}</text>
+        </g>`;
+    }).join('');
+
+    return `
+      <svg class="al-hands-svg" viewBox="0 0 560 176" role="img" aria-label="Ambas manos coloreadas por zona de dedo sobre la fila base A S D F y J K L Ñ">
+        <path class="al-hand-palm" d="M 32 108 Q 32 94 52 94 L 164 94 Q 186 94 190 112 L 194 134 Q 194 150 172 150 L 58 150 Q 32 150 32 132 Z"></path>
+        <path class="al-hand-palm" d="M 370 112 Q 374 94 396 94 L 508 94 Q 528 94 528 108 L 528 132 Q 528 150 502 150 L 388 150 Q 366 150 366 134 Z"></path>
+        ${fingersHtml}
+        <text class="al-hand-title" x="112" y="169" text-anchor="middle">Mano izquierda · A S D F</text>
+        <text class="al-hand-title" x="448" y="169" text-anchor="middle">Mano derecha · J K L Ñ</text>
+      </svg>`;
+  }
+
+  private renderVirtualKeyboardHtml(guide: KeystrokeGuide): string {
+    const technique = this.getTechnique();
+    const isFree = technique === 'free';
+    const targetId = !this.finished && !this.warmupOpen ? guide.primaryKeyId : null;
+    const originId =
+      !this.finished && !this.warmupOpen && !isFree && guide.homeKey && guide.homeKey !== guide.primaryKeyId
+        ? guide.homeKey
+        : null;
+    const modIds = this.warmupOpen ? new Set<string>() : this.getModifierKeyIds(guide);
     const weakSet = new Set(
       this.getTopWeakKeys(5)
         .filter(([, count]) => count >= 2)
@@ -611,25 +853,36 @@ export class TypingView {
     );
 
     return `
-      <div class="al-vkbd" id="al-typ-vkbd" aria-label="Teclado visual de guía">
-        ${VKBD_ROWS.map(
+      <div class="al-vkbd ${isFree ? 'is-free-guide' : ''}" id="al-typ-vkbd" aria-label="Teclado visual Español Latinoamérica">
+        ${ESP_LAA_ROWS.map(
           (row) => `
           <div class="al-vkbd-row">
             ${row
-              .map((key) => {
-                const isSpace = key === ' ';
-                const isTarget = !this.finished && targetNorm === key;
-                const isWeak = !isSpace && weakSet.has(key);
+              .map((spec) => {
+                const isTarget = targetId === spec.id;
+                const isOrigin = originId === spec.id;
+                const isMod = modIds.has(spec.id);
+                const isWarmupPending = this.warmupOpen && HOME_ROW_KEYS.includes(spec.id) && !this.warmupPressed.has(spec.id);
+                const isWarmupDone = this.warmupOpen && HOME_ROW_KEYS.includes(spec.id) && this.warmupPressed.has(spec.id);
+                const isWeak = spec.id !== ' ' && weakSet.has(spec.id);
                 const cls = [
                   'al-vkbd-key',
-                  isSpace ? 'is-space' : '',
-                  isTarget ? 'is-target' : '',
+                  spec.width ? `w-${spec.width}` : '',
+                  spec.isHome ? 'is-home' : '',
+                  spec.hasBump ? 'has-bump' : '',
+                  isTarget || isWarmupPending ? 'is-target' : '',
+                  isWarmupDone ? 'is-warmup-done' : '',
+                  isOrigin ? 'is-origin' : '',
+                  isMod ? 'is-modifier' : '',
                   isWeak ? 'is-weak' : '',
                 ]
                   .filter(Boolean)
                   .join(' ');
-                const label = isSpace ? 'ESPACIO' : key.toUpperCase();
-                return `<span class="${cls}" data-vkey="${esc(key)}">${label}</span>`;
+                return `
+                  <span class="${cls}" data-vkey="${esc(spec.id)}" data-zone="${esc(spec.finger)}">
+                    ${spec.subLabel ? `<small class="al-vkbd-sub">${esc(spec.subLabel)}</small>` : ''}
+                    <span class="al-vkbd-main">${esc(spec.label)}</span>
+                  </span>`;
               })
               .join('')}
           </div>`
@@ -638,17 +891,65 @@ export class TypingView {
     `;
   }
 
-  private updateVirtualKeyboard(container: HTMLElement): void {
+  private updateVisualGuide(container: HTMLElement): void {
+    const guide = this.getCurrentGuide();
+    const isFree = this.getTechnique() === 'free';
+
+    const hintEl = container.querySelector<HTMLElement>('#al-finger-hint');
+    if (hintEl) hintEl.textContent = this.currentFingerHint(guide);
+
+    const moveWrap = container.querySelector<HTMLElement>('#al-typ-move-wrap');
+    if (moveWrap) moveWrap.innerHTML = this.renderMoveStripHtml(guide);
+
+    const activeZone = this.finished || this.warmupOpen ? null : guide.fingerId;
+    const modZones = this.warmupOpen ? new Set<FingerZoneId>() : this.getModifierFingerZones(guide);
+    container.querySelectorAll<SVGGElement>('.al-hand-finger[data-zone]').forEach((g) => {
+      const z = g.dataset.zone as FingerZoneId;
+      const homeKey = g.dataset.homeKey ?? '';
+      const warmupPlaced = this.warmupOpen && HOME_ROW_KEYS.includes(homeKey) && this.warmupPressed.has(homeKey);
+      g.classList.toggle('is-lit', warmupPlaced || activeZone === z);
+      g.classList.toggle('is-mod-lit', !warmupPlaced && modZones.has(z));
+    });
+
     const vkbd = container.querySelector<HTMLElement>('#al-typ-vkbd');
     if (!vkbd) return;
-    const nextChar = this.targetText[this.typedText.length] ?? '';
-    const targetNorm = this.finished ? '' : normalizeKey(nextChar);
+    const targetId = !this.finished && !this.warmupOpen ? guide.primaryKeyId : null;
+    const originId =
+      !this.finished && !this.warmupOpen && !isFree && guide.homeKey && guide.homeKey !== guide.primaryKeyId
+        ? guide.homeKey
+        : null;
+    const modIds = this.warmupOpen ? new Set<string>() : this.getModifierKeyIds(guide);
+
     vkbd.querySelectorAll<HTMLElement>('[data-vkey]').forEach((el) => {
-      el.classList.toggle('is-target', el.dataset.vkey === targetNorm);
+      const id = el.dataset.vkey ?? '';
+      const isWarmupPending = this.warmupOpen && HOME_ROW_KEYS.includes(id) && !this.warmupPressed.has(id);
+      const isWarmupDone = this.warmupOpen && HOME_ROW_KEYS.includes(id) && this.warmupPressed.has(id);
+      el.classList.toggle('is-target', targetId === id || isWarmupPending);
+      el.classList.toggle('is-warmup-done', isWarmupDone);
+      el.classList.toggle('is-origin', originId === id);
+      el.classList.toggle('is-modifier', modIds.has(id));
     });
   }
 
+  private flashWrongKey(container: HTMLElement, physicalKeyId: string): void {
+    const vkbd = container.querySelector<HTMLElement>('#al-typ-vkbd');
+    if (!vkbd) return;
+    vkbd.querySelectorAll<HTMLElement>('.al-vkbd-key.is-wrong').forEach((el) => el.classList.remove('is-wrong'));
+    const match = Array.from(vkbd.querySelectorAll<HTMLElement>('[data-vkey]')).find(
+      (el) => el.dataset.vkey === physicalKeyId
+    );
+    if (!match) return;
+    match.classList.add('is-wrong');
+    if (this.wrongKeyTimer) window.clearTimeout(this.wrongKeyTimer);
+    this.wrongKeyTimer = window.setTimeout(() => {
+      match.classList.remove('is-wrong');
+      this.wrongKeyTimer = 0;
+    }, 260);
+  }
+
   public render(container: HTMLElement): void {
+    this.detachTransientListeners();
+
     const profile = lifeStore.get();
     const prefs = profile.modulePrefs.typing;
     const tProg = profile.progress.typing;
@@ -658,6 +959,7 @@ export class TypingView {
     const eff = resolveEffectiveDevice(pref);
     const pcMode = this.getActivePcMode();
     const mMode = this.getActiveMobileMode();
+    const focusMode = eff === 'pc' && Boolean(prefs.focusMode);
 
     if (!this.targetText) this.resetRound(false);
 
@@ -670,15 +972,18 @@ export class TypingView {
         : `Récord Celular: ${profile.stats.bestWpmMobile} PPM`;
 
     const activeTutKey = eff === 'pc' ? `pc:${pcMode}` : `mobile:${mMode}`;
-    const activeTut = TYPING_TUTORIALS[activeTutKey] ?? TYPING_TUTORIALS['pc:accents'];
+    const activeTut = TYPING_TUTORIALS[activeTutKey] ?? TYPING_TUTORIALS['pc:curso'];
 
     const weakKeys = this.getTopWeakKeys(6);
     const recentHistory = tProg.history.slice(0, 5);
+    const guide = this.getCurrentGuide();
+    const completedCourseLessons = tProg.completedCourseLessons ?? [];
 
     const modeTabs =
       eff === 'pc'
         ? `
         <div class="al-seg-tabs" role="tablist" aria-label="Modos de mecanografía PC">
+          <button type="button" class="al-seg-btn ${pcMode === 'curso' ? 'is-active' : ''}" data-pcmode="curso">Curso 10 dedos (${completedCourseLessons.length}/10)</button>
           <button type="button" class="al-seg-btn ${pcMode === 'accents' ? 'is-active' : ''}" data-pcmode="accents">Con tildes (${PC_TEXTS.accents.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'speed' ? 'is-active' : ''}" data-pcmode="speed">Velocidad pura (${PC_TEXTS.speed.length})</button>
           <button type="button" class="al-seg-btn ${pcMode === 'classic' ? 'is-active' : ''}" data-pcmode="classic">Párrafo clásico (${PC_TEXTS.classic.length})</button>
@@ -697,7 +1002,7 @@ export class TypingView {
         </div>`;
 
     container.innerHTML = `
-      <div class="al-page al-typing-page">
+      <div class="al-page al-typing-page ${focusMode ? 'is-typing-focus' : ''}">
         <div class="al-module-hero" style="--mod-c1: #4338CA; --mod-c2: #818CF8;">
           <div class="al-module-hero-id">
             <div class="al-diamond-emblem is-sm" style="--em-c1: #4338CA; --em-c2: #818CF8;">
@@ -705,10 +1010,10 @@ export class TypingView {
               <span class="al-diamond-core">${Icons.keyboard(20)}</span>
             </div>
             <div>
-              <h1>Mecanografía (${eff === 'pc' ? 'Modo PC · Teclado' : 'Modo Celular · Táctil'})</h1>
+              <h1>Mecanografía (${eff === 'pc' ? 'Modo PC · Teclado ESP LAA' : 'Modo Celular · Táctil'})</h1>
               <p>${
                 eff === 'pc'
-                  ? 'Entrena tildes, filas guía, código técnico y práctica adaptativa sobre tus teclas débiles.'
+                  ? 'Curso paso a paso de 10 dedos, guía de colocación y regreso, tildes, código y práctica adaptativa.'
                   : 'Optimizado para pulgares con tildes rápidas, precisión, frases largas y ráfaga de 30 segundos.'
               }</p>
             </div>
@@ -720,8 +1025,8 @@ export class TypingView {
           moduleId: 'typing',
           progressLabel: 'Dominio de Mecanografía',
           progressPct: typingPct,
-          progressDetail: `Rondas guardadas: ${tProg.history.length} · Textos superados: ${tProg.completedIds.length}`,
-          extraMetric: `Meta ${difficultyLabel(diff)}: ${goalWpm} PPM`,
+          progressDetail: `Rondas guardadas: ${tProg.history.length} · Curso: ${completedCourseLessons.length}/10 lecciones`,
+          extraMetric: pcMode === 'curso' ? 'Meta curso: 92% precisión' : `Meta ${difficultyLabel(diff)}: ${goalWpm} PPM`,
           difficultyHints: DIFFICULTY_HINTS,
         })}
 
@@ -747,17 +1052,31 @@ export class TypingView {
         })}
 
         <section class="al-panel al-typing-card">
-          <div class="al-typing-stats">
-            <div>
-              <span>Velocidad (meta ${goalWpm})</span>
-              <strong id="al-typ-wpm">${this.lastWpm} PPM</strong>
-              <progress class="al-didactic-meter al-typ-wpm-meter" id="al-typ-wpm-meter" value="${Math.min(goalWpm, this.lastWpm)}" max="${goalWpm}" aria-label="Velocidad frente a la meta"></progress>
+          ${eff === 'pc' && pcMode === 'curso' ? this.renderCoursePanelHtml(completedCourseLessons) : ''}
+
+          <div class="al-typing-stats-row">
+            <div class="al-typing-stats">
+              <div>
+                <span>${pcMode === 'curso' ? 'Velocidad (libre en curso)' : `Velocidad (meta ${goalWpm})`}</span>
+                <strong id="al-typ-wpm">${this.lastWpm} PPM</strong>
+                <progress class="al-didactic-meter al-typ-wpm-meter" id="al-typ-wpm-meter" value="${Math.min(goalWpm, this.lastWpm)}" max="${goalWpm}" aria-label="Velocidad frente a la meta"></progress>
+              </div>
+              <div>
+                <span>${pcMode === 'curso' ? 'Precisión (meta 92%)' : 'Precisión'}</span>
+                <strong id="al-typ-acc">${this.lastAcc === null ? '—' : `${this.lastAcc}%`}</strong>
+              </div>
+              ${
+                eff === 'mobile' && mMode === 'sprint30'
+                  ? `<div><span>Tiempo / Palabras</span><strong id="al-typ-sprint">${this.sprintSeconds}s · ${this.sprintWordsDone}/${this.sprintWordsAttempted} pal.</strong></div>`
+                  : `<div><span>Progreso</span><strong id="al-typ-prog">${this.typedText.length}/${this.targetText.length}</strong></div>`
+              }
             </div>
-            <div><span>Precisión</span><strong id="al-typ-acc">${this.lastAcc === null ? '—' : `${this.lastAcc}%`}</strong></div>
             ${
-              eff === 'mobile' && mMode === 'sprint30'
-                ? `<div><span>Tiempo / Palabras</span><strong id="al-typ-sprint">${this.sprintSeconds}s · ${this.sprintWordsDone}/${this.sprintWordsAttempted} pal.</strong></div>`
-                : `<div><span>Progreso</span><strong id="al-typ-prog">${this.typedText.length}/${this.targetText.length}</strong></div>`
+              eff === 'pc'
+                ? `<button type="button" class="al-btn al-typ-focus-btn ${focusMode ? 'is-active' : ''}" id="al-typ-focus-toggle" aria-pressed="${focusMode}" title="Oculta encabezados superiores para ver texto, manos y teclado sin hacer scroll">
+                    ${focusMode ? Icons.eye(15) : Icons.eyeOff(15)}<span>${focusMode ? 'Salir de enfoque' : 'Modo enfoque'}</span>
+                  </button>`
+                : ''
             }
           </div>
 
@@ -774,6 +1093,8 @@ export class TypingView {
               : ''
           }
 
+          ${eff === 'pc' && this.warmupOpen ? this.renderWarmupPanelHtml() : ''}
+
           <div class="al-typing-prompt" id="al-typ-prompt">${this.renderTargetCharsHtml()}</div>
 
           <div class="al-typing-input-wrap">
@@ -782,28 +1103,38 @@ export class TypingView {
               id="al-typ-input"
               class="al-typing-input"
               value="${esc(this.typedText)}"
-              placeholder="${eff === 'mobile' && mMode === 'sprint30' ? 'Escribe la palabra y pulsa Espacio...' : 'Empieza a escribir aquí...'}"
+              placeholder="${
+                eff === 'mobile' && mMode === 'sprint30'
+                  ? 'Escribe la palabra y pulsa Espacio...'
+                  : 'Empieza a escribir aquí sin mirar el teclado...'
+              }"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"
               enterkeyhint="${eff === 'mobile' ? 'next' : 'done'}"
             />
-            <button type="button" class="al-btn" id="al-typ-restart">${Icons.refresh(15)}<span>Otro texto</span></button>
+            <button type="button" class="al-btn" id="al-typ-restart">${Icons.refresh(15)}<span>${pcMode === 'curso' ? 'Reiniciar bloque' : 'Otro texto'}</span></button>
           </div>
 
           ${
             eff === 'pc'
               ? `
             <div class="al-finger-bar">
-              <label class="al-inline-check">
-                <input type="checkbox" id="al-finger-toggle" ${prefs.showFingerGuide ? 'checked' : ''} />
-                <span>Guía de dedo y teclado visual</span>
-              </label>
-              <span class="al-mono-pill" id="al-finger-hint">${this.currentFingerHint()}</span>
+              <div class="al-tool-group">
+                <label class="al-inline-check">
+                  <input type="checkbox" id="al-finger-toggle" ${prefs.showFingerGuide ? 'checked' : ''} />
+                  <span>Guía de dedo y teclado visual</span>
+                </label>
+                <button type="button" class="al-btn al-btn-sm ${this.warmupOpen ? 'al-btn-primary' : ''}" id="al-typ-warmup-toggle">
+                  ${Icons.hand(14)}<span>${this.warmupOpen ? 'Cerrar colocación' : 'Coloca tus manos'}</span>
+                </button>
+              </div>
+              <span class="al-mono-pill" id="al-finger-hint">${esc(this.currentFingerHint(guide))}</span>
             </div>
-            ${prefs.showFingerGuide ? this.renderPostureAndHandsHtml() : ''}
-            ${prefs.showFingerGuide ? this.renderVirtualKeyboardHtml() : ''}`
+            ${prefs.showFingerGuide ? `<div id="al-typ-move-wrap">${this.renderMoveStripHtml(guide)}</div>` : ''}
+            ${prefs.showFingerGuide ? this.renderPostureAndHandsHtml(guide) : ''}
+            ${prefs.showFingerGuide ? this.renderVirtualKeyboardHtml(guide) : ''}`
               : ''
           }
 
@@ -826,8 +1157,9 @@ export class TypingView {
                           PC_MODE_LABELS[entry.mode as PcMode] ??
                           MOBILE_MODE_LABELS[entry.mode as MobileMode] ??
                           entry.mode;
+                        const isCourseEntry = entry.mode === 'curso';
                         const goal = GOAL_WPM_BY_DIFF[entry.difficulty] ?? 50;
-                        const met = entry.wpm >= goal && entry.acc >= 85;
+                        const met = isCourseEntry ? entry.acc >= 92 : entry.wpm >= goal && entry.acc >= 85;
                         return `
                           <div class="al-card-head" style="padding:6px 8px; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border-subtle);">
                             <div>
@@ -836,7 +1168,7 @@ export class TypingView {
                             </div>
                             <div class="al-tool-group">
                               <span class="al-mono-pill">${entry.wpm} PPM · ${entry.acc}%</span>
-                              <span class="al-mastery-badge ${met ? '' : 'is-warn'}">${met ? 'Meta lograda' : `Meta ${goal}`}</span>
+                              <span class="al-mastery-badge ${met ? '' : 'is-warn'}">${met ? 'Meta lograda' : isCourseEntry ? 'Meta 92%' : `Meta ${goal}`}</span>
                             </div>
                           </div>`;
                       })
@@ -862,7 +1194,7 @@ export class TypingView {
                       )
                       .join('')}
                   </div>
-                  <p class="al-muted">Las teclas marcadas en ámbar en el teclado visual coinciden con tus errores acumulados.</p>
+                  <p class="al-muted">Las teclas con punto ámbar en el teclado visual coinciden con tus errores acumulados.</p>
                 `
             }
             <div class="al-tool-group" style="margin-top:auto;">
@@ -891,44 +1223,46 @@ export class TypingView {
     }
   }
 
-  private renderHandsSvg(): string {
-    const nextChar = this.finished ? '' : (this.targetText[this.typedText.length] ?? '');
-    const lit = nextChar ? FINGER_HINTS[normalizeKey(nextChar)] : undefined;
-    const fingers = HAND_FINGERS.map((f) => {
-      const on = lit === f.hint;
-      return `
-        <g class="al-hand-finger ${on ? 'is-lit' : ''}" data-finger-hint="${esc(f.hint)}">
-          <rect x="${f.x}" y="${f.top}" width="28" height="${f.h}" rx="14"></rect>
-          <text x="${f.x + 14}" y="${f.top + f.h + 14}" text-anchor="middle">${f.label}</text>
-        </g>`;
-    }).join('');
-    return `
-      <svg class="al-hands-svg" viewBox="0 0 440 150" role="img" aria-label="Ambas manos sobre el teclado con el dedo de la siguiente tecla resaltado">
-        <rect class="al-hand-palm" x="10" y="92" width="190" height="14" rx="7"></rect>
-        <rect class="al-hand-palm" x="240" y="92" width="190" height="14" rx="7"></rect>
-        ${fingers}
-        <text class="al-hand-title" x="105" y="146" text-anchor="middle">Mano izquierda</text>
-        <text class="al-hand-title" x="335" y="146" text-anchor="middle">Mano derecha</text>
-      </svg>`;
-  }
+  private renderPostureAndHandsHtml(guide: KeystrokeGuide): string {
+    const technique = this.getTechnique();
+    const showHands = technique !== 'free';
 
-  private renderPostureAndHandsHtml(): string {
-    const ten = this.technique === 'ten';
     return `
       <div class="al-typ-technique" role="group" aria-label="Técnica de escritura">
         <span class="al-diff-caption">Técnica</span>
         <div class="al-seg-tabs">
-          <button type="button" class="al-seg-btn ${ten ? 'is-active' : ''}" data-technique="ten" aria-pressed="${ten}" title="Cada dedo tiene sus teclas: es la que permite escribir sin mirar el teclado.">Técnica 10 dedos</button>
-          <button type="button" class="al-seg-btn ${ten ? '' : 'is-active'}" data-technique="free" aria-pressed="${!ten}" title="Usa los dedos que te resulten cómodos, por ejemplo si tienes manos grandes o escribes con pocos dedos.">Modo libre / manos grandes</button>
+          <button type="button" class="al-seg-btn ${technique === 'ten' ? 'is-active' : ''}" data-technique="ten" aria-pressed="${technique === 'ten'}" title="Cada dedo tiene su zona de color y vuelve siempre a A S D F y J K L Ñ.">10 dedos</button>
+          <button type="button" class="al-seg-btn ${technique === 'large-hands' ? 'is-active' : ''}" data-technique="large-hands" aria-pressed="${technique === 'large-hands'}" title="Mantiene la guía completa de 10 dedos y suma consejos de postura y alcance cómodo para manos grandes.">10 dedos · manos grandes</button>
+          <button type="button" class="al-seg-btn ${technique === 'free' ? 'is-active' : ''}" data-technique="free" aria-pressed="${technique === 'free'}" title="Oculta la asignación por dedo y deja solo la tecla objetivo en el teclado visual.">Sin guía de dedos</button>
         </div>
       </div>
+
+      ${
+        technique === 'large-hands'
+          ? `
+        <details class="al-typ-posture al-typ-large-box" open>
+          <summary>${Icons.hand(14)}<span>Ajustes para manos grandes con 10 dedos (3 puntos)</span></summary>
+          <ul class="al-typ-posture-list">
+            ${LARGE_HANDS_TIPS.map(
+              (t) => `
+              <li class="al-typ-posture-item">
+                <span class="al-typ-posture-ico">${Icons.check(14)}</span>
+                <span><strong>${esc(t.title)}:</strong> ${esc(t.detail)}</span>
+              </li>`
+            ).join('')}
+          </ul>
+        </details>`
+          : ''
+      }
+
       <div class="al-typ-hands" id="al-typ-hands">
         ${
-          ten
-            ? this.renderHandsSvg()
-            : '<p class="al-muted">Modo libre: no se marca ningún dedo. El teclado visual de abajo sigue señalando la tecla siguiente.</p>'
+          showHands
+            ? this.renderHandsSvg(guide)
+            : '<p class="al-muted">Sin guía de dedos: usa los dedos que prefieras. El teclado visual de abajo sigue señalando la tecla siguiente.</p>'
         }
       </div>
+
       <details class="al-typ-posture">
         <summary>${Icons.activity(14)}<span>Postura al teclear (5 puntos)</span></summary>
         <ul class="al-typ-posture-list">
@@ -936,7 +1270,7 @@ export class TypingView {
             (t) => `
             <li class="al-typ-posture-item">
               <span class="al-typ-posture-ico">${Icons.check(14)}</span>
-              <span><strong>${esc(t.title)}</strong> ${esc(t.detail)}</span>
+              <span><strong>${esc(t.title)}:</strong> ${esc(t.detail)}</span>
             </li>`
           ).join('')}
         </ul>
@@ -944,21 +1278,14 @@ export class TypingView {
     `;
   }
 
-  private updateHands(container: HTMLElement): void {
-    const nextChar = this.finished ? '' : (this.targetText[this.typedText.length] ?? '');
-    const lit = this.technique === 'ten' && nextChar ? FINGER_HINTS[normalizeKey(nextChar)] : undefined;
-    container.querySelectorAll<SVGGElement>('[data-finger-hint]').forEach((g) => {
-      g.classList.toggle('is-lit', g.dataset.fingerHint === lit);
-    });
-  }
-
-  private currentFingerHint(): string {
+  private currentFingerHint(guide?: KeystrokeGuide): string {
     if (!lifeStore.get().modulePrefs.typing.showFingerGuide) return 'Guía oculta';
-    const nextChar = this.targetText[this.typedText.length] ?? '';
-    if (!nextChar) return 'Completado';
-    const base = normalizeKey(nextChar);
-    if (this.technique === 'free') return `Siguiente «${nextChar === ' ' ? 'ESPACIO' : nextChar}»`;
-    return `Siguiente «${nextChar === ' ' ? 'ESPACIO' : nextChar}» -> ${FINGER_HINTS[base] ?? 'Revisa la tecla en tu distribución de teclado'}`;
+    if (this.finished) return 'Completado';
+    const g = guide ?? this.getCurrentGuide();
+    if (!g.char) return 'Completado';
+    const label = g.char === ' ' ? 'ESPACIO' : g.char;
+    const zoneLabel = g.fingerId ? FINGER_ZONES[g.fingerId].label : 'Libre';
+    return `«${label}» · ${zoneLabel} · ${g.pathLabel}`;
   }
 
   private renderTargetCharsHtml(): string {
@@ -993,10 +1320,18 @@ export class TypingView {
     const sumEl = container.querySelector<HTMLElement>('#al-typ-summary');
     if (!sumEl) return;
     sumEl.classList.remove('is-hidden');
+    const pcMode = this.getActivePcMode();
     const mMode = this.getActiveMobileMode();
     const diff = lifeStore.getDifficulty('typing');
     const goalWpm = GOAL_WPM_BY_DIFF[diff];
-    const metGoal = this.lastWpm >= goalWpm && (this.lastAcc ?? 0) >= 85;
+    const isCourse = eff === 'pc' && pcMode === 'curso';
+    const lesson = this.getCurrentCourseLesson();
+    const prefs = lifeStore.get().modulePrefs.typing;
+    const drillIdx = prefs.courseDrillIdx ?? 0;
+
+    const metGoal = isCourse
+      ? (this.lastAcc ?? 0) >= lesson.targetAcc
+      : this.lastWpm >= goalWpm && (this.lastAcc ?? 0) >= 85;
     sumEl.classList.toggle('is-ok', metGoal);
     sumEl.classList.toggle('is-warn', !metGoal);
 
@@ -1009,18 +1344,39 @@ export class TypingView {
     const heading =
       eff === 'mobile' && mMode === 'sprint30'
         ? `Ráfaga terminada: ${this.sprintWordsDone}/${this.sprintWordsAttempted} palabras (${this.lastWpm} PPM · ${this.lastAcc ?? 0}% precisión)`
-        : `Texto completado a ${this.lastWpm} PPM (${this.lastAcc ?? 0}% precisión)`;
+        : isCourse
+          ? `Lección ${lesson.order} · Bloque ${drillIdx + 1}/3 completado (${this.lastAcc ?? 0}% precisión · ${this.lastWpm} PPM)`
+          : `Texto completado a ${this.lastWpm} PPM (${this.lastAcc ?? 0}% precisión)`;
 
-    const goalNote = metGoal
-      ? `Superaste la meta de nivel ${difficultyLabel(diff)} (${goalWpm} PPM). Sesión guardada.`
-      : `Meta de nivel ${difficultyLabel(diff)}: ${goalWpm} PPM con al menos 85% de precisión. Sesión guardada.`;
+    const goalNote = isCourse
+      ? metGoal
+        ? `Aprobaste la lección ${lesson.order} (${lesson.title}) superando el ${lesson.targetAcc}% de precisión. Excelente memoria muscular.`
+        : `Para aprobar esta lección busca ${lesson.targetAcc}% o más de precisión (la velocidad vendrá sola). Repite el bloque con calma.`
+      : metGoal
+        ? `Superaste la meta de nivel ${difficultyLabel(diff)} (${goalWpm} PPM). Sesión guardada.`
+        : `Meta de nivel ${difficultyLabel(diff)}: ${goalWpm} PPM con al menos 85% de precisión. Sesión guardada.`;
+
+    const hasNextDrill = isCourse && drillIdx < lesson.drills.length - 1;
+    const hasNextLesson = isCourse && lesson.order < TYPING_COURSE_LESSONS.length;
+    const nextBtnLabel = isCourse
+      ? hasNextDrill
+        ? `Siguiente bloque (${drillIdx + 2}/3)`
+        : hasNextLesson
+          ? `Pasar a Lección ${lesson.order + 1}`
+          : 'Repetir Lección 10'
+      : 'Siguiente reto';
 
     sumEl.innerHTML = `
-      <strong>${heading}</strong>
-      <p>${goalNote}</p>
-      <p>${weakEntries ? `Teclas con más tropiezos en esta ronda: ${weakEntries}.` : 'Sin errores en teclas clave en esta ronda.'}</p>
+      <strong>${esc(heading)}</strong>
+      <p>${esc(goalNote)}</p>
+      <p>${weakEntries ? `Teclas con más tropiezos en esta ronda: ${esc(weakEntries)}.` : 'Sin errores en teclas clave en esta ronda.'}</p>
       <div class="al-tool-group">
-        <button type="button" class="al-btn al-btn-primary" id="al-typ-next-btn">Siguiente reto</button>
+        <button type="button" class="al-btn al-btn-primary" id="al-typ-next-btn">${esc(nextBtnLabel)}</button>
+        ${
+          isCourse && !metGoal
+            ? `<button type="button" class="al-btn" id="al-typ-retry-drill">Repetir este bloque</button>`
+            : ''
+        }
         ${
           eff === 'pc' && weakEntries
             ? `<button type="button" class="al-btn" id="al-typ-go-adaptive">Reforzar en Adaptativo</button>`
@@ -1029,7 +1385,22 @@ export class TypingView {
       </div>
     `;
     sumEl.querySelector('#al-typ-next-btn')?.addEventListener('click', () => {
-      lifeStore.updateModulePrefs('typing', { sampleIdx: lifeStore.get().modulePrefs.typing.sampleIdx + 1 });
+      if (isCourse) {
+        if (hasNextDrill) {
+          lifeStore.updateModulePrefs('typing', { courseDrillIdx: drillIdx + 1 });
+        } else if (hasNextLesson) {
+          lifeStore.updateModulePrefs('typing', { courseLessonIdx: lesson.order, courseDrillIdx: 0 });
+        } else {
+          lifeStore.updateModulePrefs('typing', { courseDrillIdx: 0 });
+        }
+      } else {
+        lifeStore.updateModulePrefs('typing', { sampleIdx: lifeStore.get().modulePrefs.typing.sampleIdx + 1 });
+      }
+      this.resetRound(true);
+      this.render(container);
+      container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+    });
+    sumEl.querySelector('#al-typ-retry-drill')?.addEventListener('click', () => {
       this.resetRound(true);
       this.render(container);
       container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
@@ -1056,10 +1427,18 @@ export class TypingView {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.pcmode as PcMode;
         lifeStore.updateProgress('typing', { pcExtraMode: nextMode });
-        if (nextMode === 'accents' || nextMode === 'speed' || nextMode === 'classic') {
+        if (nextMode === 'curso') {
+          lifeStore.updateModulePrefs('typing', { showFingerGuide: true });
+          if (!this.warmupDoneSession) {
+            this.warmupOpen = true;
+            this.warmupPressed.clear();
+          }
+        } else if (nextMode === 'accents' || nextMode === 'speed' || nextMode === 'classic') {
           lifeStore.updateModulePrefs('typing', { pcDrill: nextMode as PcDrill, sampleIdx: 0 });
+          this.warmupOpen = false;
         } else {
           lifeStore.updateModulePrefs('typing', { sampleIdx: 0 });
+          this.warmupOpen = false;
         }
         this.resetRound(true);
         this.render(container);
@@ -1080,9 +1459,58 @@ export class TypingView {
       });
     });
 
+    container.querySelectorAll<HTMLButtonElement>('[data-course-lesson]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextIdx = Number(btn.dataset.courseLesson);
+        if (!Number.isFinite(nextIdx)) return;
+        lifeStore.updateModulePrefs('typing', { courseLessonIdx: nextIdx, courseDrillIdx: 0 });
+        this.resetRound(true);
+        this.render(container);
+        container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+      });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-course-drill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextDrill = Number(btn.dataset.courseDrill);
+        if (!Number.isFinite(nextDrill)) return;
+        lifeStore.updateModulePrefs('typing', { courseDrillIdx: nextDrill });
+        this.resetRound(true);
+        this.render(container);
+        container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+      });
+    });
+
+    container.querySelector('#al-typ-focus-toggle')?.addEventListener('click', () => {
+      const next = !lifeStore.get().modulePrefs.typing.focusMode;
+      lifeStore.updateModulePrefs('typing', { focusMode: next });
+      this.render(container);
+      container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+    });
+
+    container.querySelector('#al-typ-warmup-toggle')?.addEventListener('click', () => {
+      this.warmupOpen = !this.warmupOpen;
+      if (this.warmupOpen) {
+        this.warmupPressed.clear();
+        lifeStore.updateModulePrefs('typing', { showFingerGuide: true });
+      }
+      this.render(container);
+    });
+
+    container.querySelector('#al-typ-warmup-skip')?.addEventListener('click', () => {
+      this.warmupOpen = false;
+      this.warmupDoneSession = true;
+      this.render(container);
+      container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+    });
+
     container.querySelector('#al-typ-restart')?.addEventListener('click', () => {
-      lifeStore.updateModulePrefs('typing', { sampleIdx: lifeStore.get().modulePrefs.typing.sampleIdx + 1 });
-      this.resetRound(true);
+      if (eff === 'pc' && this.getActivePcMode() === 'curso') {
+        this.resetRound(true);
+      } else {
+        lifeStore.updateModulePrefs('typing', { sampleIdx: lifeStore.get().modulePrefs.typing.sampleIdx + 1 });
+        this.resetRound(true);
+      }
       this.render(container);
       container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
     });
@@ -1093,6 +1521,7 @@ export class TypingView {
       }
       lifeStore.updateProgress('typing', { pcExtraMode: 'adaptativo' });
       lifeStore.updateModulePrefs('typing', { sampleIdx: 0 });
+      this.warmupOpen = false;
       this.resetRound(true);
       this.render(container);
       container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
@@ -1103,22 +1532,84 @@ export class TypingView {
       this.render(container);
     });
 
+    container.querySelectorAll<HTMLButtonElement>('[data-technique]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.technique as TypingTechnique;
+        if (next === 'ten' || next === 'large-hands' || next === 'free') {
+          lifeStore.updateModulePrefs('typing', { technique: next });
+        }
+        this.render(container);
+        container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+      });
+    });
+
     const inputEl = container.querySelector<HTMLInputElement>('#al-typ-input')!;
     const promptEl = container.querySelector<HTMLElement>('#al-typ-prompt')!;
     const wpmEl = container.querySelector<HTMLElement>('#al-typ-wpm')!;
     const accEl = container.querySelector<HTMLElement>('#al-typ-acc')!;
     const progEl = container.querySelector<HTMLElement>('#al-typ-prog');
     const sprintEl = container.querySelector<HTMLElement>('#al-typ-sprint');
-    const hintEl = container.querySelector<HTMLElement>('#al-finger-hint');
     const wpmMeterEl = container.querySelector<HTMLProgressElement>('#al-typ-wpm-meter');
 
-    container.querySelectorAll<HTMLButtonElement>('[data-technique]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.technique = btn.dataset.technique === 'free' ? 'free' : 'ten';
-        this.render(container);
-        container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
-      });
+    if (eff === 'pc' && this.warmupOpen) {
+      this.warmupKeyHandler = (e: KeyboardEvent) => {
+        // Si el usuario ya enfocó el input principal, dejar que escriba libremente y cerrar calentamiento
+        if (document.activeElement === inputEl) return;
+        const norm = normalizePhysicalKey(e.key);
+        if (!norm || !HOME_ROW_KEYS.includes(norm)) return;
+        e.preventDefault();
+        this.warmupPressed.add(norm);
+        if (this.warmupPressed.size >= HOME_ROW_KEYS.length) {
+          this.warmupOpen = false;
+          this.warmupDoneSession = true;
+          this.render(container);
+          container.querySelector<HTMLInputElement>('#al-typ-input')?.focus();
+          return;
+        }
+        const chip = container.querySelector<HTMLElement>(`[data-warmup-key="${CSS.escape(norm)}"]`);
+        if (chip) {
+          chip.classList.add('is-placed');
+          chip.innerHTML = Icons.check(12);
+        }
+        const headStrong = container.querySelector<HTMLElement>('#al-typ-warmup strong span');
+        if (headStrong) {
+          headStrong.textContent = `Coloca tus manos en la fila base (${this.warmupPressed.size}/8)`;
+        }
+        this.updateVisualGuide(container);
+      };
+      document.addEventListener('keydown', this.warmupKeyHandler);
+    }
+
+    inputEl.addEventListener('focus', () => {
+      if (this.warmupOpen) {
+        this.warmupOpen = false;
+        this.warmupDoneSession = true;
+        this.detachTransientListeners();
+        container.querySelector('#al-typ-warmup')?.remove();
+        const toggleBtn = container.querySelector<HTMLElement>('#al-typ-warmup-toggle');
+        if (toggleBtn) {
+          toggleBtn.classList.remove('al-btn-primary');
+          const lbl = toggleBtn.querySelector('span');
+          if (lbl) lbl.textContent = 'Coloca tus manos';
+        }
+        this.updateVisualGuide(container);
+      }
     });
+
+    if (eff === 'pc') {
+      inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (this.finished) return;
+        const physicalId = normalizePhysicalKey(e.key);
+        if (!physicalId || physicalId === 'backspace' || physicalId === 'enter') return;
+        const expected = this.targetText[this.typedText.length] ?? '';
+        if (!expected) return;
+        const expectedGuide = resolveKeystrokeGuide(expected, this.getTechnique());
+        if (expectedGuide.deadKey && physicalId === '´') return;
+        if (e.key !== expected && expectedGuide.primaryKeyId && physicalId !== expectedGuide.primaryKeyId) {
+          this.flashWrongKey(container, physicalId);
+        }
+      });
+    }
 
     inputEl.addEventListener('input', () => {
       if (this.finished) return;
@@ -1216,10 +1707,8 @@ export class TypingView {
       wpmEl.textContent = `${wpm} PPM`;
       accEl.textContent = `${acc}%`;
       if (progEl) progEl.textContent = `${this.typedText.length}/${this.targetText.length}`;
-      if (hintEl) hintEl.textContent = this.currentFingerHint();
       if (eff === 'pc') {
-        this.updateVirtualKeyboard(container);
-        this.updateHands(container);
+        this.updateVisualGuide(container);
       }
       if (wpmMeterEl) wpmMeterEl.value = Math.min(wpmMeterEl.max, wpm);
 
@@ -1235,6 +1724,9 @@ export class TypingView {
           this.mistakeChars,
           this.currentSampleId
         );
+        if (eff === 'pc' && pcMode === 'curso') {
+          lifeStore.recordCourseLessonPass(this.getCurrentCourseLesson().id, acc);
+        }
         this.render(container);
       }
     });
@@ -1242,5 +1734,6 @@ export class TypingView {
 
   public unmount(): void {
     window.clearInterval(this.sprintTimerId);
+    this.detachTransientListeners();
   }
 }

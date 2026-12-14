@@ -4002,13 +4002,13 @@ textarea:focus-visible {
   text-transform: uppercase;
 }
 
-/* Interactive visual keyboard for TypingView */
+/* Interactive visual keyboard for TypingView (base container; detailed zone styles in upgrades-modules.css) */
 .al-vkbd {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 10px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   margin-top: 10px;
@@ -4019,39 +4019,6 @@ textarea:focus-visible {
   display: flex;
   justify-content: center;
   gap: 4px;
-}
-
-.al-vkbd-key {
-  min-width: 30px;
-  height: 30px;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.al-vkbd-key.is-space {
-  min-width: 170px;
-}
-
-.al-vkbd-key.is-target {
-  background: var(--accent-primary);
-  color: var(--accent-primary-ink);
-  border-color: var(--accent-primary);
-  transform: translateY(-1px);
-}
-
-.al-vkbd-key.is-weak {
-  border-color: var(--accent-amber);
-  background: rgba(180, 83, 9, 0.14);
-  color: var(--accent-amber);
 }
 
 /* Didactic step chips, quiz cards, checklists & check-in scales */

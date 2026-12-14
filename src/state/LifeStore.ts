@@ -1276,18 +1276,6 @@ class LifeStore {
     this.save();
   }
 
-  public recordCourseLessonPass(lessonId: string, acc: number): boolean {
-    if (!VALID_COURSE_LESSON_IDS.has(lessonId)) return false;
-    const cleanAcc = Math.max(0, Math.min(100, Math.round(acc)));
-    if (cleanAcc < 92) return false;
-    const completed = this.profile.progress.typing.completedCourseLessons;
-    if (!completed.includes(lessonId)) {
-      completed.push(lessonId);
-    }
-    this.save();
-    return true;
-  }
-
   public setReaderFontSize(px: number): void {
     this.profile.readerFontSize = Math.max(15, Math.min(26, px));
     this.save();
