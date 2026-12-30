@@ -1,9 +1,29 @@
+import { accessToken, getSession } from './cloudSession.ts';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { CloudSyncConfig, EcosystemScope, NotebookDoc } from '../types.ts';
 
 const CONFIG_KEY = 'atelier_cloud_sync_v1';
 
-export const SUPABASE_SETUP_SQL = `-- Copia y pega esto en Supabase -> SQL Editor -> Run
+export const SUPABASE_SETUP_SQL = `-- =====================================================================
+-- Ecosistema OMNI (Directorio, Atelier Diario, UNUmbral, OMNI ARENA)
+-- Acceso solo para tu usuario. Se puede ejecutar las veces que haga falta.
+--
+-- ANTES: Supabase -> Authentication -> Users -> Add user -> Create new user
+--        (tu correo y una contraseña, con "Auto Confirm User" marcado)
+--        e inicia sesión con él en tus apps.
+-- DESPUÉS: pega todo esto en SQL Editor -> New query -> Run.
+-- =====================================================================
+
+-- 0. Sin exactamente un usuario no se toca nada.
+do $$
+declare total integer := (select count(*) from auth.users);
+begin
+  if total <> 1 then
+    raise exception 'Debe haber exactamente un usuario (el tuyo) en Authentication -> Users. Ahora hay %.', total;
+  end if;
+end $$;
+
+-- 1. Tabla de cuadernos digitales y anotaciones sobre PDFs
 create table if not exists public.atelier_documents (
   space_code text not null,
   id text not null,
@@ -17,6 +37,8 @@ create table if not exists public.atelier_documents (
   primary key (space_code, id)
 );
 
+-- 2. Tabla unificada de estado y configuraciones de todo el ecosistema
+--    Scopes: 'directory_config' | 'atelier_profile' | 'unumbral_backup' | 'arena_profile'
 create table if not exists public.ecosystem_state (
   space_code text not null,
   scope text not null,
@@ -25,6 +47,7 @@ create table if not exists public.ecosystem_state (
   primary key (space_code, scope)
 );
 
+-- 3. Habilitar sincronización en vivo (Realtime) de forma segura e idempotente
 do $$
 begin
   alter publication supabase_realtime add table public.atelier_documents;
@@ -37,35 +60,43 @@ begin
 exception when duplicate_object then null;
 end $$;
 
+-- 4. Seguridad: solo tu usuario puede leer y escribir
 alter table public.atelier_documents enable row level security;
-drop policy if exists "atelier_docs_select" on public.atelier_documents;
-create policy "atelier_docs_select" on public.atelier_documents for select using (true);
-drop policy if exists "atelier_docs_insert" on public.atelier_documents;
-create policy "atelier_docs_insert" on public.atelier_documents for insert with check (char_length(space_code) >= 3);
-drop policy if exists "atelier_docs_update" on public.atelier_documents;
-create policy "atelier_docs_update" on public.atelier_documents for update using (char_length(space_code) >= 3);
-drop policy if exists "atelier_docs_delete" on public.atelier_documents;
-create policy "atelier_docs_delete" on public.atelier_documents for delete using (char_length(space_code) >= 3);
-
 alter table public.ecosystem_state enable row level security;
-drop policy if exists "eco_state_select" on public.ecosystem_state;
-create policy "eco_state_select" on public.ecosystem_state for select using (true);
-drop policy if exists "eco_state_insert" on public.ecosystem_state;
-create policy "eco_state_insert" on public.ecosystem_state for insert with check (char_length(space_code) >= 3);
-drop policy if exists "eco_state_update" on public.ecosystem_state;
-create policy "eco_state_update" on public.ecosystem_state for update using (char_length(space_code) >= 3);
-drop policy if exists "eco_state_delete" on public.ecosystem_state;
-create policy "eco_state_delete" on public.ecosystem_state for delete using (char_length(space_code) >= 3);
 
-insert into storage.buckets (id, name, public) values ('atelier-pdfs', 'atelier-pdfs', true) on conflict (id) do nothing;
-drop policy if exists "atelier_pdfs_read" on storage.objects;
-create policy "atelier_pdfs_read" on storage.objects for select using (bucket_id = 'atelier-pdfs');
-drop policy if exists "atelier_pdfs_write" on storage.objects;
-create policy "atelier_pdfs_write" on storage.objects for insert with check (bucket_id = 'atelier-pdfs');
-drop policy if exists "atelier_pdfs_update" on storage.objects;
-create policy "atelier_pdfs_update" on storage.objects for update using (bucket_id = 'atelier-pdfs');
-drop policy if exists "atelier_pdfs_delete" on storage.objects;
-create policy "atelier_pdfs_delete" on storage.objects for delete using (bucket_id = 'atelier-pdfs');`;
+-- Sin sesión no hay ni permiso de lectura: las apps avisan en vez de recibir listas vacías.
+revoke all on public.atelier_documents, public.ecosystem_state from anon;
+grant select, insert, update, delete on public.atelier_documents, public.ecosystem_state to authenticated;
+
+-- 5. Bucket privado para los PDF sincronizados entre dispositivos
+insert into storage.buckets (id, name, public)
+values ('atelier-pdfs', 'atelier-pdfs', false)
+on conflict (id) do update set public = false;
+
+do $$
+declare
+  dueno uuid := (select id from auth.users);
+  p record;
+  t text;
+begin
+  -- Se quitan todas las reglas anteriores: se suman entre sí y una abierta dejaría la puerta abierta.
+  for p in
+    select schemaname, tablename, policyname from pg_policies
+    where (schemaname = 'public' and tablename in ('atelier_documents', 'ecosystem_state'))
+       or (schemaname = 'storage' and tablename = 'objects'
+           and (policyname like 'atelier_pdfs%' or concat(qual, with_check) like '%atelier-pdfs%'))
+  loop
+    execute format('drop policy %I on %I.%I', p.policyname, p.schemaname, p.tablename);
+  end loop;
+
+  foreach t in array array['atelier_documents', 'ecosystem_state'] loop
+    execute format('create policy solo_dueno on public.%I for all to authenticated using (auth.uid() = %L) with check (auth.uid() = %L)', t, dueno, dueno);
+  end loop;
+
+  execute format('create policy atelier_pdfs_dueno on storage.objects for all to authenticated using (bucket_id = %L and auth.uid() = %L) with check (bucket_id = %L and auth.uid() = %L)',
+    'atelier-pdfs', dueno, 'atelier-pdfs', dueno);
+end $$;
+`;
 
 /** Accepts the API URL, a dashboard URL, or a bare project ref and returns https://<ref>.supabase.co */
 export function normalizeSupabaseUrl(input: string): string {
@@ -91,7 +122,7 @@ export function classifyCloudError(err: unknown): string {
     return 'Supabase no aceptó la llave pública. Revísala en Conexión; tus datos siguen en este dispositivo.';
   }
   if (/row-level security|permission denied|\b403\b/i.test(msg)) {
-    return 'Supabase negó el permiso. Vuelve a ejecutar el SQL de la pestaña SQL; tus datos siguen en este dispositivo.';
+    return 'Supabase no dio permiso: inicia sesión en Conexión. Tus datos siguen en este dispositivo.';
   }
   return CLOUD_OFFLINE_MESSAGE;
 }
@@ -262,6 +293,8 @@ class CloudSyncService {
     try {
       this.client = createClient(this.config.supabaseUrl, this.config.supabaseAnonKey, {
         global: { fetch: fetchWithTimeout },
+        // Con sesión iniciada manda el token del usuario; con null se usa la clave pública como antes.
+        accessToken: () => accessToken(this.config),
       });
     } catch (err) {
       this.client = null;
@@ -364,9 +397,18 @@ class CloudSyncService {
     return out;
   }
 
+  /** Con sesión y sin haber elegido entre lo local y la nube no se sube el perfil ni el directorio. */
+  public needsCloudChoice(): boolean {
+    return Boolean(getSession(this.config.supabaseUrl)) && localStorage.getItem('atelier_nube_elegida') !== this.config.spaceCode;
+  }
+
+  public markCloudChoice(): void {
+    localStorage.setItem('atelier_nube_elegida', this.config.spaceCode);
+  }
+
   public async pushScope<T>(scope: EcosystemScope, payload: T, updatedAt = Date.now()): Promise<boolean> {
     const client = this.ensureClient();
-    if (!client || !this.config.autoSync) return false;
+    if (!client || !this.config.autoSync || this.needsCloudChoice()) return false;
     const { error } = await client.from('ecosystem_state').upsert(
       {
         space_code: this.config.spaceCode,
@@ -391,7 +433,7 @@ class CloudSyncService {
     const client = this.ensureClient();
     if (!client || !this.config.autoSync) return;
 
-    this.ecoChannel = client
+    const channel = client
       .channel(`eco-${this.config.spaceCode}`)
       .on(
         'postgres_changes',
@@ -410,8 +452,9 @@ class CloudSyncService {
           this.scopeListeners.forEach((fn) => fn(r.scope, r.payload, ts));
           this.emitStatus();
         }
-      )
-      .subscribe();
+      );
+    this.ecoChannel = channel;
+    this.subscribeWithToken(client, channel, () => this.ecoChannel === channel);
   }
 
   public stopEcosystemRealtime(): void {
@@ -505,7 +548,7 @@ class CloudSyncService {
     const client = this.ensureClient();
     if (!client || !this.config.autoSync) return;
 
-    this.docsChannel = client
+    const channel = client
       .channel(`atelier-${this.config.spaceCode}`)
       .on(
         'postgres_changes',
@@ -525,8 +568,17 @@ class CloudSyncService {
           if (!r?.id) return;
           onRemoteUpsert(rowToDoc(r));
         }
-      )
-      .subscribe();
+      );
+    this.docsChannel = channel;
+    this.subscribeWithToken(client, channel, () => this.docsChannel === channel);
+  }
+
+  /** Unirse antes de tener el token de la sesión dejaría el canal como anónimo, sin recibir nada. */
+  private subscribeWithToken(client: SupabaseClient, channel: RealtimeChannel, current: () => boolean): void {
+    const join = () => {
+      if (current()) channel.subscribe();
+    };
+    void client.realtime.setAuth().then(join, join);
   }
 
   public disconnectRealtime(): void {
