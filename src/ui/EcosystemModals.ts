@@ -1,6 +1,7 @@
+import { getSession, signIn, signOut } from '../services/cloudSession.ts';
 import { Icons } from '../icons';
 import { cloudSync, SUPABASE_SETUP_SQL } from '../services/CloudSync';
-import { pullAllEcosystemFromCloud, pushAndPullAllEcosystem } from '../services/EcosystemSync';
+import { chooseAndPull, pullAllEcosystemFromCloud, pushAndPullAllEcosystem } from '../services/EcosystemSync';
 import { listNotebooks, saveNotebook } from '../services/NotebookStore';
 import { directoryStore } from '../state/DirectoryStore';
 import { lifeStore } from '../state/LifeStore';
@@ -105,6 +106,7 @@ export class EcosystemModals {
                   <span>Sincronizar cada cambio automáticamente</span>
                 </label>
               </form>
+              ${meta.configured ? this.renderCloudSession(cfg.supabaseUrl) : ''}
               <div class="al-tool-group">
                 <button type="button" class="al-btn al-btn-sm" id="al-eco-copy-token">Copiar llave rápida</button>
                 <button type="button" class="al-btn al-btn-sm" id="al-eco-paste-token">${this.pasteTokenOpen ? 'Cancelar pegado' : 'Pegar llave rápida'}</button>
@@ -123,7 +125,7 @@ export class EcosystemModals {
               <p class="al-muted">Descarga perfil, directorio y cuadernos en un archivo, o restáuralo en otro navegador con los botones de abajo.</p>
             </section>
             <section ${panel('sql')}>
-              <p class="al-muted">1. Crea un proyecto en Supabase. 2. Copia el SQL. 3. Pégalo en SQL Editor y pulsa Run.</p>
+              <p class="al-muted">1. Crea un proyecto en Supabase y tu usuario en Authentication → Users. 2. Inicia sesión aquí. 3. Pega el SQL en SQL Editor y pulsa Run: solo ese usuario podrá leer o escribir.</p>
               <button type="button" class="al-btn" id="al-eco-copy-sql">Copiar SQL de tablas</button>
             </section>
           </div>
@@ -148,6 +150,25 @@ export class EcosystemModals {
         </div>
       </div>
     `;
+  }
+
+  private renderCloudSession(url: string): string {
+    const current = getSession(url);
+    if (current) {
+      return `<div class="al-tool-group">
+        <span>Sesión iniciada como <strong>${esc(current.email)}</strong></span>
+        <button type="button" class="al-btn al-btn-sm" id="al-eco-logout">Cerrar sesión</button>
+      </div>`;
+    }
+    return `<form class="al-reframe-form" id="al-eco-login-form">
+      <div class="al-form-grid-2">
+        <label><span>Correo de tu usuario en Supabase</span>
+          <input type="email" name="email" required autocomplete="username" placeholder="Ej.: tu@correo.com" /></label>
+        <label><span>Contraseña</span>
+          <input type="password" name="password" required autocomplete="current-password" placeholder="La que pusiste en Supabase" /></label>
+      </div>
+      <button type="submit" class="al-btn al-btn-sm al-btn-primary">Iniciar sesión</button>
+    </form>`;
   }
 
   private renderProfileModal(): string {
@@ -277,6 +298,31 @@ export class EcosystemModals {
         const res = await pushAndPullAllEcosystem();
         this.busy = false;
         this.cloudFeedback = res.message;
+        this.onRerender();
+      });
+
+      root.querySelector('#al-eco-login-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget as HTMLFormElement);
+        this.busy = true;
+        this.cloudFeedback = 'Iniciando sesión...';
+        const res = await signIn(cloudSync.getConfig(), String(data.get('email')), String(data.get('password')));
+        this.cloudFeedback = res.message;
+        if (res.ok) {
+          cloudSync.saveConfig(cloudSync.getConfig());
+          // Un equipo recién conectado puede tener datos vacíos con fecha más nueva que los de la nube.
+          await chooseAndPull();
+          cloudSync.startEcosystemRealtime();
+        }
+        this.busy = false;
+        this.onRerender();
+      });
+
+      root.querySelector('#al-eco-logout')?.addEventListener('click', () => {
+        if (!window.confirm('¿Cerrar sesión? Dejará de sincronizar hasta que vuelvas a entrar, también en tus otras apps web de este navegador.')) return;
+        signOut(cloudSync.getConfig());
+        cloudSync.saveConfig(cloudSync.getConfig());
+        this.cloudFeedback = 'Sesión cerrada.';
         this.onRerender();
       });
 

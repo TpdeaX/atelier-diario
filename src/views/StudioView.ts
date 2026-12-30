@@ -207,7 +207,8 @@ export class StudioView {
     this.docs = await listNotebooks();
     if (this.docs.length === 0) {
       const starter: NotebookDoc = {
-        id: 'cuaderno-principal',
+        // Id propio: con uno fijo, el vacío de un equipo nuevo pisaría el de la nube.
+        id: `nb-${Date.now()}`,
         title: 'Cuaderno Principal',
         kind: 'notebook',
         paper: 'dotted',
@@ -861,8 +862,9 @@ export class StudioView {
       let pdfDoc = this.pdfCache.get(doc.id);
       if (!pdfDoc) {
         let bytes = await getPdfBytes(doc.id);
-        if (!bytes && doc.pdfStoragePath && cloudSync.isConfigured()) {
-          bytes = await cloudSync.downloadPdf(doc.pdfStoragePath);
+        if (!bytes && cloudSync.isConfigured()) {
+          // Sin ruta guardada se prueba la habitual: el archivo pudo subirse después desde otro equipo.
+          bytes = await cloudSync.downloadPdf(doc.pdfStoragePath ?? `${cloudSync.getConfig().spaceCode}/${doc.id}.pdf`);
           if (bytes) await savePdfBytes(doc.id, bytes);
         }
         if (bytes) {

@@ -1,9 +1,9 @@
 import { cloudSync } from './CloudSync';
-import { listNotebooks, saveNotebook } from './NotebookStore';
+import { getPdfBytes, listNotebooks, saveNotebook } from './NotebookStore';
 import { cacheRemoteArenaProfile, cacheRemoteUmbralBackup } from './UmbralBridge';
 import { directoryStore } from '../state/DirectoryStore';
 import { lifeStore } from '../state/LifeStore';
-import { DirectoryConfig, LifeProfile } from '../types';
+import { DirectoryConfig, LifeProfile, NotebookDoc } from '../types';
 
 export interface SyncSummary {
   ok: boolean;
@@ -36,12 +36,39 @@ export function initEcosystemRealtime(onAnyRemoteUpdate: () => void): void {
 
   if (cloudSync.isConfigured() && cloudSync.getConfig().autoSync) {
     cloudSync.startEcosystemRealtime();
-    void pullAllEcosystemFromCloud().then((res) => {
+    const first = cloudSync.needsCloudChoice() ? chooseAndPull() : pullAllEcosystemFromCloud();
+    void first.then((res) => {
       if (res.pulledScopes.length > 0 || res.notebooksCount > 0) {
         onAnyRemoteUpdate();
       }
     });
   }
+}
+
+/** Un PDF importado sin sesión o sin red quedó sin subir: se reintenta antes de subir su ficha. */
+async function pushNotebookWithPdf(doc: NotebookDoc): Promise<void> {
+  let ready = doc;
+  if (doc.kind === 'pdf' && !doc.pdfStoragePath) {
+    const bytes = await getPdfBytes(doc.id);
+    const path = bytes ? await cloudSync.uploadPdf(doc.id, bytes) : null;
+    // La subida puede tardar: se relee para no pisar trazos nuevos ni revivir un libro borrado.
+    const current = (await listNotebooks()).find((d) => d.id === doc.id);
+    if (!current) return;
+    ready = path ? { ...current, pdfStoragePath: path } : current;
+    if (path) await saveNotebook(ready);
+  }
+  await cloudSync.pushNotebook(ready);
+}
+
+/** Primer encuentro del equipo con la nube: el usuario elige qué gana y eso libera las subidas. */
+export async function chooseAndPull(): Promise<SyncSummary> {
+  const force = window.confirm(
+    '¿Usar en este equipo lo que hay en la nube?\n\nAcepta en un equipo nuevo: reemplaza lo de aquí, también lo que no se haya subido.\nCancelar: gana lo más reciente.'
+  );
+  const res = await pullAllEcosystemFromCloud(force);
+  // Si la descarga falló se vuelve a preguntar la próxima vez.
+  if (!cloudSync.getSyncMeta().lastError) cloudSync.markCloudChoice();
+  return res;
 }
 
 export async function pullAllEcosystemFromCloud(forceOverwrite = false): Promise<SyncSummary> {
@@ -54,10 +81,9 @@ export async function pullAllEcosystemFromCloud(forceOverwrite = false): Promise
     };
   }
 
-  const [scopes, remoteDocs] = await Promise.all([
-    cloudSync.pullAllScopes(),
-    cloudSync.pullAllNotebooks(),
-  ]);
+  // En orden: así un fallo de cuadernos no queda tapado por el acierto de los estados.
+  const scopes = await cloudSync.pullAllScopes();
+  const remoteDocs = await cloudSync.pullAllNotebooks();
 
   const pulledScopes: string[] = [];
 
@@ -137,14 +163,21 @@ export async function pushAndPullAllEcosystem(): Promise<SyncSummary> {
     };
   }
 
+  if (cloudSync.needsCloudChoice()) await chooseAndPull();
+
+  // Primero se descarga: subir a ciegas pisaría lo más nuevo de otro equipo.
+  const pulled = await pullAllEcosystemFromCloud(false);
+  const error = cloudSync.getSyncMeta().lastError;
+  if (error || cloudSync.needsCloudChoice()) {
+    return { ok: false, message: error, pulledScopes: [], notebooksCount: 0 };
+  }
+
   const localDocs = await listNotebooks();
   await Promise.all([
     directoryStore.pushNow(),
     lifeStore.pushNow(),
-    ...localDocs.map((d) => cloudSync.pushNotebook(d)),
+    ...localDocs.map(pushNotebookWithPdf),
   ]);
-
-  const pulled = await pullAllEcosystemFromCloud(false);
   cloudSync.startEcosystemRealtime();
   return {
     ...pulled,
