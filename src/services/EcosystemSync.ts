@@ -81,10 +81,9 @@ export async function pullAllEcosystemFromCloud(forceOverwrite = false): Promise
     };
   }
 
-  const [scopes, remoteDocs] = await Promise.all([
-    cloudSync.pullAllScopes(),
-    cloudSync.pullAllNotebooks(),
-  ]);
+  // En orden: así un fallo de cuadernos no queda tapado por el acierto de los estados.
+  const scopes = await cloudSync.pullAllScopes();
+  const remoteDocs = await cloudSync.pullAllNotebooks();
 
   const pulledScopes: string[] = [];
 
@@ -166,14 +165,19 @@ export async function pushAndPullAllEcosystem(): Promise<SyncSummary> {
 
   if (cloudSync.needsCloudChoice()) await chooseAndPull();
 
+  // Primero se descarga: subir a ciegas pisaría lo más nuevo de otro equipo.
+  const pulled = await pullAllEcosystemFromCloud(false);
+  const error = cloudSync.getSyncMeta().lastError;
+  if (error || cloudSync.needsCloudChoice()) {
+    return { ok: false, message: error, pulledScopes: [], notebooksCount: 0 };
+  }
+
   const localDocs = await listNotebooks();
   await Promise.all([
     directoryStore.pushNow(),
     lifeStore.pushNow(),
     ...localDocs.map(pushNotebookWithPdf),
   ]);
-
-  const pulled = await pullAllEcosystemFromCloud(false);
   cloudSync.startEcosystemRealtime();
   return {
     ...pulled,
