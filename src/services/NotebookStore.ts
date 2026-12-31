@@ -104,3 +104,15 @@ export async function getPdfBytes(id: string): Promise<ArrayBuffer | null> {
     };
   });
 }
+
+/** Copia previa a una restauración, para poder deshacerla. Vive en IndexedDB porque puede ser grande. */
+const UNDO_KEY = '__atelier_undo_backup__';
+
+export async function saveUndoSnapshot(json: string): Promise<void> {
+  await savePdfBytes(UNDO_KEY, new TextEncoder().encode(json).buffer as ArrayBuffer);
+}
+
+export async function loadUndoSnapshot(): Promise<string | null> {
+  const bytes = await getPdfBytes(UNDO_KEY);
+  return bytes ? new TextDecoder().decode(bytes) : null;
+}

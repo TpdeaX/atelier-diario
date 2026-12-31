@@ -23,6 +23,15 @@ export function paginationItems(page: number, pages: number): (number | '…')[]
   return [1, '…', page - 1, page, page + 1, '…', pages];
 }
 
+/** Recorta la lista a la página pedida y devuelve los controles (vacíos si todo cabe en una). */
+export function paginate<T>(id: string, list: readonly T[], page: number, pageSize: number): { items: T[]; nav: string } {
+  const p = clampPage(page, totalPages(list.length, pageSize));
+  return {
+    items: list.slice((p - 1) * pageSize, p * pageSize),
+    nav: list.length > pageSize ? renderPagination({ id, page: p, totalItems: list.length, pageSize }) : '',
+  };
+}
+
 export function renderPagination(opts: PaginationOptions): string {
   const pages = totalPages(opts.totalItems, opts.pageSize);
   const page = clampPage(opts.page, pages);
@@ -40,7 +49,7 @@ export function renderPagination(opts: PaginationOptions): string {
         ${btn(page + 1, '›', 'Página siguiente', page === pages)}
         ${btn(pages, '»', 'Última página', page === pages)}
       </div>
-      <span class="al-page-info">${opts.totalItems} registros · Página ${page} de ${pages}</span>
+      <span class="al-page-info">${opts.totalItems} ${opts.totalItems === 1 ? 'registro' : 'registros'} · Página ${page} de ${pages}</span>
       <label class="al-page-jump">Ir a página
         <input type="number" min="1" max="${pages}" value="${page}" inputmode="numeric" />
       </label>

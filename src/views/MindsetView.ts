@@ -1,9 +1,12 @@
 import { PHRASES_BANK } from '../data/KnowledgeBank';
 import { Icons } from '../icons';
+import { sanitizeHttpUrl } from '../services/UmbralBridge';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, PhraseItem } from '../types';
-import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
+import { announce, bindCustomControls, confirmDanger, renderCustomSelect } from '../ui/CustomControls';
+import { debounce, Debounced } from '../ui/debounce';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
+import { bindPagination, paginate } from '../ui/Pagination';
 import { shuffleBySeed } from '../ui/shuffle';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -179,7 +182,10 @@ export class MindsetView {
   private shuffleNonce = 0;
   private onlyWithReflection = false;
   private openInlineReflectionId: string | null = null;
-  private saveTimers = new Map<string, number>();
+  private saveTimers = new Map<string, Debounced<[]>>();
+  private cardPage = 1;
+  private reflPage = 1;
+  private ideaPage = 1;
 
   // Creatividad (Pensamiento Lateral) state
   private scamperIdx = daySeed() % SCAMPER_PROMPTS.length;
@@ -197,6 +203,15 @@ export class MindsetView {
       this.sprintTimerId = 0;
     }
     this.sprintRunning = false;
+  }
+
+  private flushSaves(): void {
+    this.saveTimers.forEach((save) => save.flush());
+    this.saveTimers.clear();
+  }
+
+  public isBusy(): boolean {
+    return this.sprintRunning;
   }
 
   private getAllPhrases(): { phrase: PhraseItem; diff: DifficultyLevel }[] {
@@ -266,29 +281,27 @@ export class MindsetView {
     return filtered;
   }
 
+  private renderBodyHtml(): string {
+    const mode: MindsetMode = lifeStore.get().progress.mindset.mode ?? 'tarjetas';
+    const diff = lifeStore.getDifficulty('mindset');
+    if (mode === 'reto_hoy') return this.renderRetoHoyHtml(diff);
+    if (mode === 'reflexion') return this.renderReflexionHtml(this.getAllPhrases(), diff);
+    if (mode === 'creatividad') return this.renderCreatividadHtml();
+    return this.renderTarjetasHtml(this.getAllPhrases(), diff);
+  }
+
   public render(container: HTMLElement): void {
+    this.flushSaves();
     const profile = lifeStore.get();
     const prefs = profile.modulePrefs.mindset;
     const mProg = profile.progress.mindset;
     const mode: MindsetMode = mProg.mode ?? 'tarjetas';
-    const diff = lifeStore.getDifficulty('mindset');
 
     const allEntries = this.getAllPhrases();
     const reflectionsCount = Object.keys(mProg.reflections).length;
     const actionsCount = mProg.completedActionIds.length;
     const progressDenom = Math.max(12, allEntries.length);
     const progressPct = Math.min(100, Math.round(((actionsCount + reflectionsCount) / progressDenom) * 100));
-
-    let modeBodyHtml = '';
-    if (mode === 'reto_hoy') {
-      modeBodyHtml = this.renderRetoHoyHtml(diff);
-    } else if (mode === 'reflexion') {
-      modeBodyHtml = this.renderReflexionHtml(allEntries, diff);
-    } else if (mode === 'creatividad') {
-      modeBodyHtml = this.renderCreatividadHtml();
-    } else {
-      modeBodyHtml = this.renderTarjetasHtml(allEntries, diff);
-    }
 
     const tutKey =
       mode === 'reto_hoy'
@@ -336,8 +349,8 @@ export class MindsetView {
               <button type="button" class="al-icon-btn" id="al-mind-add-close">×</button>
             </div>
             <div class="al-form-grid-2">
-              <label><span>Frase o principio</span><input type="text" id="al-mp-quote" placeholder="Ej. Claridad antes que velocidad" required /></label>
-              <label><span>Autor o fuente</span><input type="text" id="al-mp-author" placeholder="Nota personal" /></label>
+              <label><span>Frase o principio</span><input type="text" id="al-mp-quote" placeholder="Ej.: Claridad antes que velocidad" required /></label>
+              <label><span>Autor o fuente</span><input type="text" id="al-mp-author" placeholder="Ej.: Séneca" /></label>
             </div>
             <div class="al-form-grid-3">
               <label>
@@ -354,8 +367,8 @@ export class MindsetView {
                   ],
                 })}
               </label>
-              <label><span>Qué significa</span><input type="text" id="al-mp-meaning" placeholder="Resumen práctico" /></label>
-              <label><span>Micro-acción</span><input type="text" id="al-mp-action" placeholder="Paso concreto para hoy" /></label>
+              <label><span>Qué significa</span><input type="text" id="al-mp-meaning" placeholder="Ej.: Entender el problema antes de correr" /></label>
+              <label><span>Micro-acción</span><input type="text" id="al-mp-action" placeholder="Ej.: Escribir el objetivo de hoy en una frase" /></label>
             </div>
             <div class="al-tool-group">
               <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar idea</span></button>
@@ -373,7 +386,7 @@ export class MindsetView {
           </div>
           ${
             mode !== 'reto_hoy' && mode !== 'creatividad'
-              ? `<input type="search" id="al-phrase-search" class="al-filter-input" value="${esc(prefs.searchQuery)}" placeholder="Filtrar ideas o autores..." />
+              ? `<input type="search" id="al-phrase-search" class="al-filter-input" value="${esc(prefs.searchQuery)}" placeholder="Ej.: calma, decisiones, Séneca" />
                 <button type="button" class="al-btn al-btn-sm" id="al-mind-shuffle">${Icons.refresh(14)}<span>Barajar</span></button>`
               : mode === 'reto_hoy'
                 ? `<button type="button" class="al-btn al-btn-sm" id="al-mind-rotate-mission">${Icons.refresh(14)}<span>Rotar 3 ideas</span></button>`
@@ -408,7 +421,7 @@ export class MindsetView {
           ...(MINDSET_TUTORIALS[tutKey] ?? MINDSET_TUTORIALS.all),
         })}
 
-        ${modeBodyHtml}
+        <div id="al-mind-body" style="display:contents">${this.renderBodyHtml()}</div>
       </div>
     `;
 
@@ -427,8 +440,9 @@ export class MindsetView {
     const profile = lifeStore.get();
     const mProg = profile.progress.mindset;
     const list = this.filterPhrases(allEntries, diff);
+    const page = paginate('mind-cards', list, this.cardPage, 12);
 
-    const cardsHtml = list
+    const cardsHtml = page.items
       .map(({ phrase: p, diff: pDiff }) => {
         const isFav = profile.favoritePhraseIds.includes(p.id);
         const isDone = mProg.completedActionIds.includes(p.id);
@@ -445,8 +459,8 @@ export class MindsetView {
             </div>
             <div class="al-tool-group">
               ${
-                p.sourceUrl
-                  ? `<a class="al-icon-btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer" title="Ver post original">${Icons.arrowUpRight(14)}</a>`
+                sanitizeHttpUrl(p.sourceUrl)
+                  ? `<a class="al-icon-btn" href="${esc(sanitizeHttpUrl(p.sourceUrl))}" target="_blank" rel="noopener noreferrer" title="Ver post original">${Icons.arrowUpRight(14)}</a>`
                   : ''
               }
               ${
@@ -477,7 +491,7 @@ export class MindsetView {
               <textarea
                 class="al-inline-note"
                 data-refl-input="${esc(p.id)}"
-                placeholder="Escribe cómo aplicarías esto hoy..."
+                placeholder="Ej.: Hoy lo aplico antes de responder ese correo."
               >${esc(savedRefl)}</textarea>
               <div class="al-card-head">
                 <span class="al-muted" data-refl-status="${esc(p.id)}">${savedRefl ? 'Guardado en tu perfil' : 'Auto-guardado activo'}</span>
@@ -508,6 +522,7 @@ export class MindsetView {
       <div class="al-phrases-grid">
         ${cardsHtml || '<p class="al-muted">No hay frases que coincidan con ese filtro.</p>'}
       </div>
+      ${page.nav}
     `;
   }
 
@@ -598,9 +613,10 @@ export class MindsetView {
       }</p></div>`;
     }
 
+    const page = paginate('mind-refl', list, this.reflPage, 12);
     return `
       <div class="al-study-grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
-        ${list
+        ${page.items
           .map(({ phrase: p, diff: pDiff }) => {
             const isDone = mProg.completedActionIds.includes(p.id);
             const savedRefl = mProg.reflections[p.id] ?? '';
@@ -623,7 +639,7 @@ export class MindsetView {
                 <textarea
                   class="al-inline-note"
                   data-refl-input="${esc(p.id)}"
-                  placeholder="Escribe tu reflexión honesta aquí (se guarda automáticamente)..."
+                  placeholder="Ej.: Pospuse esa decisión por miedo; mañana pido el dato que me falta."
                 >${esc(savedRefl)}</textarea>
                 <div class="al-card-head">
                   <small class="al-muted" data-refl-status="${esc(p.id)}">${savedRefl ? 'Guardado en tu perfil' : 'Auto-guardado activo'}</small>
@@ -639,6 +655,7 @@ export class MindsetView {
           })
           .join('')}
       </div>
+      ${page.nav}
     `;
   }
 
@@ -650,6 +667,7 @@ export class MindsetView {
     const sprintTheme = SPRINT10_THEMES[this.sprintThemeIdx % SPRINT10_THEMES.length];
     const mm = String(Math.floor(this.sprintRemainingSec / 60)).padStart(2, '0');
     const ss = String(this.sprintRemainingSec % 60).padStart(2, '0');
+    const ideas = paginate('mind-ideas', mProg.ideaBank, this.ideaPage, 9);
 
     return `
       <div class="al-two-col">
@@ -665,7 +683,7 @@ export class MindsetView {
             <strong>${esc(scamper.question)}</strong>
           </div>
           <form id="al-cr-scamper-form" class="al-vault-form-stack">
-            <textarea id="al-cr-scamper-input" class="al-inline-note" placeholder="Anota una idea provocada por esta lente SCAMPER..." required></textarea>
+            <textarea id="al-cr-scamper-input" class="al-inline-note" placeholder="Ej.: Cambiar la reunión diaria por un mensaje con tres puntos." required></textarea>
             <div>
               <button type="submit" class="al-btn al-btn-primary al-btn-sm">${Icons.sparkles(14)}<span>Guardar en Banco de Ideas</span></button>
             </div>
@@ -686,7 +704,7 @@ export class MindsetView {
             <span class="al-step-pill is-active">${esc(conceptB)}</span>
           </div>
           <form id="al-cr-combo-form" class="al-vault-form-stack" style="margin-top:10px">
-            <textarea id="al-cr-combo-input" class="al-inline-note" placeholder="¿Qué crearías combinando ambos conceptos?" required></textarea>
+            <textarea id="al-cr-combo-input" class="al-inline-note" placeholder="Ej.: Un mapa de metro para ordenar mis temas de estudio." required></textarea>
             <div>
               <button type="submit" class="al-btn al-btn-primary al-btn-sm">${Icons.sparkles(14)}<span>Guardar combinación</span></button>
             </div>
@@ -710,7 +728,7 @@ export class MindsetView {
         </div>
 
         <form id="al-cr-sprint-add" class="al-vault-note-form" style="margin-top:10px">
-          <input type="text" id="al-cr-sprint-input" class="al-vault-note-input" placeholder="Escribe una idea rápida y pulsa Enter (sin filtrar ni juzgar)..." />
+          <input type="text" id="al-cr-sprint-input" class="al-vault-note-input" placeholder="Ej.: Tarjetas de repaso junto a la cafetera (Enter para agregar)" />
           <button type="submit" class="al-btn al-btn-primary al-btn-sm">${Icons.plus(14)}<span>Agregar (#${this.sprintDraftIdeas.length + 1})</span></button>
         </form>
 
@@ -738,7 +756,7 @@ export class MindsetView {
           mProg.ideaBank.length === 0
             ? '<p class="al-muted" style="margin-top:8px">Aún no guardas ideas creativas. Usa SCAMPER, Combinaciones o el Sprint arriba.</p>'
             : `<div class="al-study-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top:10px">
-                ${mProg.ideaBank
+                ${ideas.items
                   .map(
                     (it) => `
                   <article class="al-study-card is-done">
@@ -751,7 +769,7 @@ export class MindsetView {
                   </article>`
                   )
                   .join('')}
-              </div>`
+              </div>${ideas.nav}`
         }
       </section>
     `;
@@ -802,11 +820,13 @@ export class MindsetView {
 
     container.querySelector('#al-mind-shuffle')?.addEventListener('click', () => {
       this.shuffleNonce += 1;
+      this.cardPage = this.reflPage = 1;
       this.render(container);
     });
 
     container.querySelector('#al-mind-only-refl')?.addEventListener('click', () => {
       this.onlyWithReflection = !this.onlyWithReflection;
+      this.reflPage = 1;
       this.render(container);
     });
 
@@ -815,6 +835,7 @@ export class MindsetView {
         lifeStore.updateModulePrefs('mindset', {
           category: btn.dataset.cat as 'all' | 'favs' | PhraseItem['category'],
         });
+        this.cardPage = this.reflPage = 1;
         this.render(container);
       });
     });
@@ -822,13 +843,31 @@ export class MindsetView {
     container.querySelector('#al-phrase-search')?.addEventListener('input', (e) => {
       const val = (e.target as HTMLInputElement).value;
       lifeStore.updateModulePrefs('mindset', { searchQuery: val });
-      this.render(container);
-      const nextInput = container.querySelector<HTMLInputElement>('#al-phrase-search');
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(val.length, val.length);
-      }
+      this.cardPage = this.reflPage = 1;
+      this.refreshBody(container);
     });
+
+    this.bindBody(container);
+  }
+
+  private refreshBody(container: HTMLElement): void {
+    this.flushSaves();
+    container.querySelector('#al-mind-body')!.innerHTML = this.renderBodyHtml();
+    this.bindBody(container);
+  }
+
+  private bindBody(container: HTMLElement): void {
+    const pages: [string, (p: number) => void][] = [
+      ['mind-cards', (p) => (this.cardPage = p)],
+      ['mind-refl', (p) => (this.reflPage = p)],
+      ['mind-ideas', (p) => (this.ideaPage = p)],
+    ];
+    pages.forEach(([id, set]) =>
+      bindPagination(container, id, (p) => {
+        set(p);
+        this.refreshBody(container);
+      })
+    );
 
     container.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -838,7 +877,8 @@ export class MindsetView {
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-del-phrase]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar frase', 'Tu frase propia se borrará de este cuaderno.'))) return;
         lifeStore.removeCustomPhrase(btn.dataset.delPhrase!);
         this.render(container);
       });
@@ -870,24 +910,21 @@ export class MindsetView {
       const id = area.dataset.reflInput!;
       const statusEl = container.querySelector<HTMLElement>(`[data-refl-status="${CSS.escape(id)}"]`);
 
+      const save = debounce(() => {
+        lifeStore.saveMindsetReflection(id, area.value);
+        this.saveTimers.delete(id);
+        if (statusEl) statusEl.textContent = area.value.trim() ? 'Guardado automáticamente' : 'Reflexión vacía';
+      }, 450);
+
       area.addEventListener('input', () => {
-        const prev = this.saveTimers.get(id);
-        if (prev) window.clearTimeout(prev);
         if (statusEl) statusEl.textContent = 'Guardando...';
-        const timerId = window.setTimeout(() => {
-          lifeStore.saveMindsetReflection(id, area.value);
-          this.saveTimers.delete(id);
-          if (statusEl) statusEl.textContent = area.value.trim() ? 'Guardado automáticamente' : 'Reflexión vacía';
-        }, 450);
-        this.saveTimers.set(id, timerId);
+        this.saveTimers.set(id, save);
+        save();
       });
 
       area.addEventListener('blur', () => {
-        const prev = this.saveTimers.get(id);
-        if (prev) {
-          window.clearTimeout(prev);
-          this.saveTimers.delete(id);
-        }
+        save.cancel();
+        this.saveTimers.delete(id);
         lifeStore.saveMindsetReflection(id, area.value);
         if (statusEl) statusEl.textContent = area.value.trim() ? 'Guardado en tu perfil' : 'Sin reflexión';
       });
@@ -932,7 +969,12 @@ export class MindsetView {
       this.creativeMsg = 'Combinación guardada en tu Banco.';
       this.render(container);
     });
-    container.querySelector('#al-cr-sprint-theme')?.addEventListener('click', () => {
+    const discardDraft = async () =>
+      this.sprintDraftIdeas.length === 0 ||
+      confirmDanger('Descartar borrador', `Se perderán ${this.sprintDraftIdeas.length} idea(s) sin guardar.`, 'Descartar');
+
+    container.querySelector('#al-cr-sprint-theme')?.addEventListener('click', async () => {
+      if (!(await discardDraft())) return;
       this.stopSprintTimer();
       this.sprintThemeIdx = (this.sprintThemeIdx + 1) % SPRINT10_THEMES.length;
       this.sprintRemainingSec = 180;
@@ -955,6 +997,7 @@ export class MindsetView {
           if (this.sprintRemainingSec <= 0) {
             this.stopSprintTimer();
             this.creativeMsg = `Tiempo cumplido: lograste ${this.sprintDraftIdeas.length} ideas.`;
+            announce(this.creativeMsg);
             this.render(container);
           }
         }, 1000);
@@ -984,14 +1027,16 @@ export class MindsetView {
       this.creativeMsg = 'Sprint guardado en tu Banco de Ideas.';
       this.render(container);
     });
-    container.querySelector('#al-cr-sprint-clear')?.addEventListener('click', () => {
+    container.querySelector('#al-cr-sprint-clear')?.addEventListener('click', async () => {
+      if (!(await discardDraft())) return;
       this.stopSprintTimer();
       this.sprintDraftIdeas = [];
       this.sprintRemainingSec = 180;
       this.render(container);
     });
     container.querySelectorAll<HTMLButtonElement>('[data-cr-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar idea', 'La idea se quitará de tu Banco de Ideas.'))) return;
         lifeStore.deleteCreativeIdea(btn.dataset.crDel!);
         this.render(container);
       });
@@ -1000,7 +1045,6 @@ export class MindsetView {
 
   public unmount(): void {
     this.stopSprintTimer();
-    this.saveTimers.forEach((t) => window.clearTimeout(t));
-    this.saveTimers.clear();
+    this.flushSaves();
   }
 }

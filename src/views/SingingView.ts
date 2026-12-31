@@ -153,6 +153,7 @@ function fmtSec(sec: number): string {
 export class SingingView {
   private hydrated = false;
   private containerRef: HTMLElement | null = null;
+  private mountToken = 0;
   private activeTab: SingingTab = 'karaoke';
   private micError = '';
   private rafId = 0;
@@ -272,6 +273,17 @@ export class SingingView {
     return EAR_MELODIES;
   }
 
+  public isBusy(): boolean {
+    return (
+      this.karaokeRunning ||
+      this.warmupRunning ||
+      this.breathRunning ||
+      this.activeDrillEval !== null ||
+      voiceStudio.isMicActive() ||
+      (this.activeTab === 'karaoke' && this.source === 'youtube')
+    );
+  }
+
   public render(container: HTMLElement): void {
     this.containerRef = container;
     this.hydrateFromStore();
@@ -331,7 +343,7 @@ export class SingingView {
           },
         })}
 
-        ${this.micError ? `<p class="al-warn-text">${this.micError}</p>` : ''}
+        ${this.micError ? `<p class="al-warn-text" role="alert">${this.micError.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>` : ''}
 
         <div class="al-seg-tabs al-singing-tabs" role="tablist" aria-label="Secciones del estudio de canto">
           <button type="button" role="tab" aria-selected="${this.activeTab === 'karaoke'}" class="al-seg-btn ${this.activeTab === 'karaoke' ? 'is-active' : ''}" data-sing-tab="karaoke">
@@ -880,6 +892,15 @@ export class SingingView {
     const iv = this.earInterval!;
     const sc = this.earScale!;
     const mel = this.earMelody!;
+    const earAnswered = Boolean(
+      this.earMode === 'chord'
+        ? c.answered
+        : this.earMode === 'interval'
+          ? iv.answeredId
+          : this.earMode === 'scale'
+            ? sc.answeredId
+            : mel.answeredId
+    );
     const activeIntervals =
       this.earIntervalMode === 'full' ? EAR_INTERVALS_FULL : EAR_INTERVALS;
     const activeScales = this.getScalesForDifficulty(diff);
@@ -941,9 +962,7 @@ export class SingingView {
             <button type="button" class="al-btn al-btn-primary" id="al-ear-replay">
               ${Icons.volume(16)}<span>${playBtnLabel}</span>
             </button>
-            <button type="button" class="al-btn" id="al-ear-next">
-              ${Icons.refresh(16)}<span>Siguiente ejercicio</span>
-            </button>
+            ${earAnswered ? '' : `<button type="button" class="al-btn" data-ear-next>${Icons.refresh(16)}<span>Saltar →</span></button>`}
           </div>
 
           ${
@@ -1028,6 +1047,7 @@ export class SingingView {
                 : ''
             }`
           }
+          ${earAnswered ? '<button type="button" class="al-btn al-btn-primary" data-ear-next>Siguiente →</button>' : ''}
         </div>
       </section>
     `;
@@ -1055,7 +1075,9 @@ export class SingingView {
       } else {
         this.micError = '';
         try {
+          const mounted = this.mountToken;
           await voiceStudio.startMic();
+          if (mounted !== this.mountToken) return;
           lifeStore.markHabit('singing');
           refresh();
         } catch (err) {
@@ -1176,7 +1198,9 @@ export class SingingView {
       } else {
         if (!voiceStudio.isMicActive()) {
           try {
-            await voiceStudio.startMic();
+            const mounted = this.mountToken;
+          await voiceStudio.startMic();
+          if (mounted !== this.mountToken) return;
             this.micError = '';
           } catch {
             // Sigue funcionando visualmente y con guía/acordes aunque denieguen micrófono
@@ -1284,7 +1308,9 @@ export class SingingView {
         lifeStore.updateModulePrefs('singing', { lastDrillId: drill.id });
         if (!voiceStudio.isMicActive()) {
           try {
-            await voiceStudio.startMic();
+            const mounted = this.mountToken;
+          await voiceStudio.startMic();
+          if (mounted !== this.mountToken) return;
             this.micError = '';
           } catch {
             this.lastDrillFeedback =
@@ -1330,7 +1356,9 @@ export class SingingView {
     const triggerRangeCapture = async (mode: 'low' | 'high') => {
       if (!voiceStudio.isMicActive()) {
         try {
+          const mounted = this.mountToken;
           await voiceStudio.startMic();
+          if (mounted !== this.mountToken) return;
           this.micError = '';
         } catch (err) {
           this.micError =
@@ -1381,12 +1409,14 @@ export class SingingView {
       this.playCurrentEarPrompt();
     });
 
-    container.querySelector('#al-ear-next')?.addEventListener('click', () => {
-      if (this.earMode === 'chord') this.nextChordChallenge(true);
-      else if (this.earMode === 'interval') this.nextIntervalChallenge(true);
-      else if (this.earMode === 'scale') this.nextScaleChallenge(true);
-      else this.nextMelodyChallenge(true);
-      this.render(container);
+    container.querySelectorAll('[data-ear-next]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.earMode === 'chord') this.nextChordChallenge(true);
+        else if (this.earMode === 'interval') this.nextIntervalChallenge(true);
+        else if (this.earMode === 'scale') this.nextScaleChallenge(true);
+        else this.nextMelodyChallenge(true);
+        this.render(container);
+      });
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-ear-chord]').forEach((btn) => {
@@ -1607,8 +1637,8 @@ export class SingingView {
   private nextJumpChallenge(playAudio: boolean): void {
     const basePool = [57, 58, 60, 62, 64];
     const baseMidi = basePool[Math.floor(Math.random() * basePool.length)] + this.transpose;
-    const interval =
-      JUMP_VERIFIER_INTERVALS[Math.floor(Math.random() * JUMP_VERIFIER_INTERVALS.length)];
+    const jumps = JUMP_VERIFIER_INTERVALS.filter((i) => i.id !== this.jumpChallenge?.interval.id);
+    const interval = jumps[Math.floor(Math.random() * jumps.length)];
     this.jumpChallenge = {
       baseMidi,
       targetMidi: baseMidi + interval.semitones,
@@ -1887,7 +1917,8 @@ export class SingingView {
 
   private nextIntervalChallenge(playAudio: boolean): void {
     const rootMidi = 58 + Math.floor(Math.random() * 6);
-    const pool = this.earIntervalMode === 'full' ? EAR_INTERVALS_FULL : EAR_INTERVALS;
+    const all = this.earIntervalMode === 'full' ? EAR_INTERVALS_FULL : EAR_INTERVALS;
+    const pool = all.filter((i) => i.id !== this.earInterval?.interval.id);
     const interval = pool[Math.floor(Math.random() * pool.length)];
     this.earInterval = {
       kind: 'interval',
@@ -2243,7 +2274,8 @@ export class SingingView {
       const status =
         absC <= 12 ? 'Afinado, mantén el aire' : reading.cents < 0 ? 'Sube un poco' : 'Baja un poco';
       centsEl.textContent = `${reading.cents >= 0 ? '+' : ''}${reading.cents} cents · ${status}`;
-      centsEl.style.color = absC <= 12 ? '#147D58' : absC <= 26 ? '#C96A00' : '#C2410C';
+      centsEl.style.color =
+        absC <= 12 ? 'var(--accent-calm)' : absC <= 26 ? 'var(--accent-amber)' : 'var(--accent-danger)';
 
       const pct = Math.max(4, Math.min(96, 50 + reading.cents));
       needleEl.style.left = `${pct}%`;
@@ -2278,7 +2310,7 @@ export class SingingView {
     g.stroke();
 
     if (this.historyCents.length > 1) {
-      g.strokeStyle = '#6D28D9';
+      g.strokeStyle = isNight ? '#C4B5FD' : '#6D28D9';
       g.lineWidth = 2.5;
       g.beginPath();
       this.historyCents.forEach((c, idx) => {
@@ -2292,6 +2324,9 @@ export class SingingView {
   }
 
   public unmount(): void {
+    this.mountToken += 1;
+    // Al volver a montar se relee lo guardado, incluido lo que llegó de otro equipo (LIF-42).
+    this.hydrated = false;
     cancelAnimationFrame(this.rafId);
     this.stopAll();
     this.detachKeyboardListeners();

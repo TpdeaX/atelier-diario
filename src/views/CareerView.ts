@@ -8,7 +8,9 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { BragCategory, DifficultyLevel } from '../types';
-import { bindCustomControls, renderCustomDate, renderCustomSelect } from '../ui/CustomControls';
+import { announce, bindCustomControls, confirmDanger, formatIsoToEs, renderCustomDate, renderCustomSelect, showToast } from '../ui/CustomControls';
+import { bindPagination, paginate } from '../ui/Pagination';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -95,6 +97,20 @@ export class CareerView {
 
   // Brag document filter
   private bragFilter: 'all' | BragCategory = 'all';
+  private bragPage = 1;
+  private historyPage = 1;
+  private reshuffles = 0;
+  /** Cambia en cada arranque o parada: un permiso de micrófono que llega tarde se descarta (LIF-20). */
+  private mountToken = 0;
+
+  public isBusy(): boolean {
+    return this.timerRunning;
+  }
+
+  private socialPool() {
+    const base = this.socialFilter === 'all' ? SOCIAL_SCENARIOS : SOCIAL_SCENARIOS.filter((s) => s.category === this.socialFilter);
+    return shuffleBySeed(base, daySeed(this.reshuffles), (s) => s.id);
+  }
 
   public unmount(): void {
     this.stopTimerAndRec();
@@ -106,6 +122,7 @@ export class CareerView {
   }
 
   private stopTimerAndRec(): void {
+    this.mountToken += 1;
     if (this.timerId) {
       window.clearInterval(this.timerId);
       this.timerId = 0;
@@ -195,10 +212,7 @@ export class CareerView {
 
   private renderSocialTab(): string {
     const prog = lifeStore.get().progress.career;
-    const pool =
-      this.socialFilter === 'all'
-        ? SOCIAL_SCENARIOS
-        : SOCIAL_SCENARIOS.filter((s) => s.category === this.socialFilter);
+    const pool = this.socialPool();
     const idx = prog.scenarioIdx % Math.max(1, pool.length);
     const sc = pool[idx];
     const mastered = prog.masteredScenarioIds.includes(sc.id);
@@ -230,7 +244,8 @@ export class CareerView {
           </div>
           <div class="al-tool-group">
             <button type="button" class="al-btn al-btn-sm" id="al-soc-prev">Anterior</button>
-            <button type="button" class="al-btn al-btn-sm al-btn-primary" id="al-soc-next">Siguiente caso</button>
+            <button type="button" class="al-btn al-btn-sm" id="al-soc-shuffle">Barajar</button>
+            ${answered ? '' : '<button type="button" class="al-btn al-btn-sm" data-soc-next>Saltar →</button>'}
           </div>
         </div>
 
@@ -266,6 +281,9 @@ export class CareerView {
               </div>
               <p id="al-soc-script-text">«${esc(sc.readyScript)}»</p>
             </div>
+            <div class="al-tool-group">
+              <button type="button" class="al-btn al-btn-primary" data-soc-next>Siguiente → (${idx + 1}/${pool.length})</button>
+            </div>
           </div>`
             : ''
         }
@@ -275,6 +293,7 @@ export class CareerView {
 
   private renderInterviewTab(): string {
     const prog = lifeStore.get().progress.career;
+    const history = paginate('car-hist', prog.interviewHistory, this.historyPage, 5);
     const pool =
       prog.interviewCategory === 'all'
         ? INTERVIEW_QUESTIONS
@@ -360,7 +379,7 @@ export class CareerView {
 
           <label>
             <span class="al-muted" style="font-size:0.82rem">Nota breve para mejorar en el siguiente intento:</span>
-            <textarea id="al-int-note" class="al-inline-note" placeholder="Ej. Me faltó cuantificar el resultado final...">${esc(this.interviewNote)}</textarea>
+            <textarea id="al-int-note" class="al-inline-note" placeholder="Ej.: me faltó cuantificar el resultado final">${esc(this.interviewNote)}</textarea>
           </label>
 
           <button type="button" class="al-btn al-btn-primary" id="al-int-save">
@@ -375,8 +394,7 @@ export class CareerView {
               prog.interviewHistory.length === 0
                 ? '<p class="al-muted" style="margin:6px 0 0">Aún no guardas prácticas de entrevista.</p>'
                 : `<div class="al-study-grid" style="grid-template-columns:1fr;margin-top:8px">
-                    ${prog.interviewHistory
-                      .slice(0, 5)
+                    ${history.items
                       .map(
                         (h) => `
                       <div class="al-study-card ${h.rubricScore >= 4 ? 'is-done' : ''}">
@@ -389,7 +407,7 @@ export class CareerView {
                       </div>`
                       )
                       .join('')}
-                  </div>`
+                  </div>${history.nav}`
             }
           </div>
         </section>
@@ -417,6 +435,7 @@ export class CareerView {
   private renderBragTab(): string {
     const logs = lifeStore.get().progress.career.bragLogs;
     const filtered = this.bragFilter === 'all' ? logs : logs.filter((b) => b.category === this.bragFilter);
+    const paged = paginate('car-brag', filtered, this.bragPage, 8);
 
     return `
       <section class="al-panel">
@@ -437,7 +456,7 @@ export class CareerView {
 
         <form id="al-brag-form" class="al-vault-form-stack" style="margin-top:12px">
           <div class="al-form-grid-3">
-            <label><span>Proyecto / Contexto</span><input type="text" id="al-brag-context" placeholder="Ej. Migración API de reportes" required /></label>
+            <label><span>Proyecto / Contexto</span><input type="text" id="al-brag-context" placeholder="Ej.: Migración de la API de reportes" required /></label>
             <label>
               <span>Etiqueta</span>
               ${renderCustomSelect({
@@ -462,8 +481,8 @@ export class CareerView {
             </label>
           </div>
           <div class="al-form-grid-2">
-            <label><span>Qué hiciste exactamente</span><textarea id="al-brag-action" class="al-inline-note" placeholder="Ej. Optimicé consultas SQL con índices compuestos y caché local..." required></textarea></label>
-            <label><span>Impacto medible</span><textarea id="al-brag-impact" class="al-inline-note" placeholder="Ej. Reduje el tiempo de carga de 9s a 1.1s y eliminé timeouts diarios." required></textarea></label>
+            <label><span>Qué hiciste exactamente</span><textarea id="al-brag-action" class="al-inline-note" placeholder="Ej.: Optimicé las consultas con índices compuestos" required></textarea></label>
+            <label><span>Impacto medible</span><textarea id="al-brag-impact" class="al-inline-note" placeholder="Ej.: La carga bajó de 9 s a 1,1 s" required></textarea></label>
           </div>
           <div>
             <button type="submit" class="al-btn al-btn-primary">${Icons.plus(15)}<span>Guardar logro en Brag Document</span></button>
@@ -483,12 +502,12 @@ export class CareerView {
           filtered.length === 0
             ? '<p class="al-muted" style="margin-top:10px">Aún no hay logros en esta categoría. Registra el primero arriba.</p>'
             : `<div class="al-study-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top:12px">
-                ${filtered
+                ${paged.items
                   .map(
                     (b) => `
                   <article class="al-study-card is-done">
                     <div class="al-card-head">
-                      <span class="al-mono-pill">${BRAG_LABELS[b.category]} · ${esc(b.date)}</span>
+                      <span class="al-mono-pill">${BRAG_LABELS[b.category]} · ${formatIsoToEs(b.date)}</span>
                       <button type="button" class="al-icon-btn" data-brag-del="${esc(b.id)}" title="Eliminar logro">${Icons.trash(14)}</button>
                     </div>
                     <strong>${esc(b.context)}</strong>
@@ -497,7 +516,7 @@ export class CareerView {
                   </article>`
                   )
                   .join('')}
-              </div>`
+              </div>${paged.nav}`
         }
       </section>
     `.replace(
@@ -523,7 +542,12 @@ export class CareerView {
         this.micError = 'Tu navegador no permite grabar audio local; el cronómetro sigue activo para practicar en voz alta.';
       } else {
         try {
+          const token = this.mountToken;
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (token !== this.mountToken) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
           this.mediaStream = stream;
           this.recordedChunks = [];
           const rec = new MediaRecorder(stream);
@@ -574,6 +598,21 @@ export class CareerView {
     });
 
     // Social drills
+    bindPagination(container, 'car-hist', (page) => {
+      this.historyPage = page;
+      this.render(container);
+    });
+    bindPagination(container, 'car-brag', (page) => {
+      this.bragPage = page;
+      this.render(container);
+    });
+    container.querySelector('#al-soc-shuffle')?.addEventListener('click', () => {
+      this.reshuffles += 1;
+      this.selectedOption = null;
+      lifeStore.updateProgress('career', { scenarioIdx: 0 });
+      this.render(container);
+    });
+
     container.querySelectorAll<HTMLButtonElement>('[data-soc-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.socialFilter = btn.dataset.socCat as 'all' | SocialCategory;
@@ -582,10 +621,7 @@ export class CareerView {
         this.render(container);
       });
     });
-    const poolSocial =
-      this.socialFilter === 'all'
-        ? SOCIAL_SCENARIOS
-        : SOCIAL_SCENARIOS.filter((s) => s.category === this.socialFilter);
+    const poolSocial = this.socialPool();
     const curSocIdx = lifeStore.get().progress.career.scenarioIdx % Math.max(1, poolSocial.length);
     const curSc = poolSocial[curSocIdx];
 
@@ -594,7 +630,7 @@ export class CareerView {
       lifeStore.updateProgress('career', { scenarioIdx: (curSocIdx - 1 + poolSocial.length) % poolSocial.length });
       this.render(container);
     });
-    container.querySelector('#al-soc-next')?.addEventListener('click', () => {
+    container.querySelector('[data-soc-next]')?.addEventListener('click', () => {
       this.selectedOption = null;
       lifeStore.updateProgress('career', { scenarioIdx: (curSocIdx + 1) % poolSocial.length });
       this.render(container);
@@ -606,6 +642,7 @@ export class CareerView {
         this.selectedOption = opt;
         lifeStore.recordCareerScenario(curSc.id, opt === curSc.correctIndex);
         this.render(container);
+        announce(opt === curSc.correctIndex ? 'Criterio acertado' : 'Revisa el enfoque más efectivo');
       });
     });
     container.querySelector('#al-soc-copy-script')?.addEventListener('click', async () => {
@@ -696,6 +733,8 @@ export class CareerView {
         note: this.interviewNote.trim(),
       });
       this.statusMsg = `Entrevista guardada (${this.rubricChecked.size}/5).`;
+      this.historyPage = 1;
+      announce(this.statusMsg);
       this.rubricChecked.clear();
       this.interviewNote = '';
       this.elapsedSec = 0;
@@ -718,13 +757,16 @@ export class CareerView {
     container.querySelectorAll<HTMLButtonElement>('[data-brag-f]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.bragFilter = btn.dataset.bragF as 'all' | BragCategory;
+        this.bragPage = 1;
         this.render(container);
       });
     });
     container.querySelectorAll<HTMLButtonElement>('[data-brag-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar logro', 'Se borra de tu Brag Document. No se puede deshacer.'))) return;
         lifeStore.deleteBragLog(btn.dataset.bragDel!);
         this.render(container);
+        showToast('Logro eliminado.');
       });
     });
     container.querySelector('#al-brag-copy-md')?.addEventListener('click', async () => {

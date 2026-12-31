@@ -15,3 +15,8 @@ export function shuffleBySeed<T>(list: readonly T[], seed: number, key: (item: T
     .sort((a, b) => a.score - b.score)
     .map((x) => x.item);
 }
+
+/** Semilla del día local: el orden cambia cada día; `extra` es cada pulsación de «Barajar» (LIF-45). */
+export function daySeed(extra = 0, now = new Date()): number {
+  return (now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()) * 100 + extra;
+}

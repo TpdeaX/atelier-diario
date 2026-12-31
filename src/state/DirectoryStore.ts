@@ -1,5 +1,6 @@
 import { cloudSync } from '../services/CloudSync.ts';
-import type { CustomDirectoryLink, DirectoryCategory, DirectoryConfig } from '../types.ts';
+import { safeStorageSetItem } from '../services/ErrorLog.ts';
+import type { DirectoryConfig } from '../types.ts';
 
 const STORAGE_KEY = 'atelier_directory_config_v1';
 
@@ -25,21 +26,24 @@ export const DEFAULT_DIRECTORY_ORDER = [
   'app-arena',
 ];
 
-function computeInitials(name: string): string {
+export const DEFAULT_USER_NAME = 'Mi perfil';
+export const DEFAULT_USER_INITIALS = 'MP';
+
+export function computeInitials(name: string): string {
   const parts = name
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  if (parts.length === 0) return 'JM';
+  if (parts.length === 0) return DEFAULT_USER_INITIALS;
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function defaultDirectoryConfig(): DirectoryConfig {
   return {
-    userName: 'Joseph Marquina',
+    userName: DEFAULT_USER_NAME,
     userSubtitle: 'Sede Personal · Ecosistema',
-    userInitials: 'JM',
+    userInitials: DEFAULT_USER_INITIALS,
     ecosystemTitle: 'Ecosistema Atelier',
     ecosystemSubtitle: 'Directorio Unificado · Estudio, Universidad y Entrenamiento',
     activeCategory: 'all',
@@ -55,30 +59,104 @@ export function defaultDirectoryConfig(): DirectoryConfig {
   };
 }
 
-function normalizeConfig(raw: Partial<DirectoryConfig> | null | undefined): DirectoryConfig {
+/**
+ * Normaliza sin destruir campos que pertenecen a Directorio (TRA-21):
+ * preserva `companionUrls.atelier`, `order` (incl. `app-neurolab`), `hiddenIds`,
+ * `pinnedIds`, `customLinks`, `ecosystemTitle`, `ecosystemSubtitle` y cualquier clave adicional.
+ */
+export function normalizeDirectoryConfig(
+  raw: Partial<DirectoryConfig> | Record<string, unknown> | null | undefined
+): DirectoryConfig {
   const base = defaultDirectoryConfig();
   if (!raw || typeof raw !== 'object') return base;
-  const userName = (raw.userName ?? base.userName).trim() || base.userName;
-  const incomingOrder = Array.isArray(raw.order) ? raw.order : [];
-  const mergedOrder = Array.from(new Set([...incomingOrder, ...DEFAULT_DIRECTORY_ORDER]));
+  const r = raw as Partial<DirectoryConfig> & Record<string, unknown>;
+  const userName = (typeof r.userName === 'string' ? r.userName.trim() : '') || base.userName;
+  const rawInitials = typeof r.userInitials === 'string' ? r.userInitials.trim() : '';
+  const incomingOrder = Array.isArray(r.order) ? r.order.filter((x): x is string => typeof x === 'string') : null;
+  const incomingCompanion =
+    r.companionUrls && typeof r.companionUrls === 'object' ? (r.companionUrls as DirectoryConfig['companionUrls']) : null;
+
   return {
     ...base,
-    ...raw,
+    ...r,
     userName,
-    userInitials: (raw.userInitials ?? computeInitials(userName)).trim().slice(0, 3).toUpperCase() || 'JM',
-    pinnedIds: Array.isArray(raw.pinnedIds) ? raw.pinnedIds : base.pinnedIds,
-    hiddenIds: Array.isArray(raw.hiddenIds) ? raw.hiddenIds : [],
-    order: mergedOrder,
-    customLinks: Array.isArray(raw.customLinks) ? raw.customLinks : [],
+    userSubtitle: (typeof r.userSubtitle === 'string' ? r.userSubtitle.trim() : '') || base.userSubtitle,
+    userInitials: (rawInitials || computeInitials(userName)).slice(0, 3).toUpperCase() || DEFAULT_USER_INITIALS,
+    pinnedIds: Array.isArray(r.pinnedIds) ? [...r.pinnedIds] : base.pinnedIds,
+    hiddenIds: Array.isArray(r.hiddenIds) ? [...r.hiddenIds] : [],
+    order: incomingOrder && incomingOrder.length > 0 ? incomingOrder : [...base.order],
+    customLinks: Array.isArray(r.customLinks) ? [...r.customLinks] : [],
     companionUrls: {
-      unumbral: raw.companionUrls?.unumbral ?? '',
-      arena: raw.companionUrls?.arena ?? '',
+      ...(incomingCompanion ?? {}),
+      unumbral: typeof incomingCompanion?.unumbral === 'string' ? incomingCompanion.unumbral : '',
+      arena: typeof incomingCompanion?.arena === 'string' ? incomingCompanion.arena : '',
     },
-    updatedAt: Number(raw.updatedAt) || 0,
+    updatedAt: Number(r.updatedAt) || 0,
   };
 }
 
+/**
+ * Fusiona SOLO la identidad editada desde Atelier (`userName`, `userSubtitle`, `userInitials`)
+ * sobre el objeto completo existente de `directory_config` sin tocar ningún campo del Directorio.
+ */
+export function mergeDirectoryIdentity(
+  existingRaw: Partial<DirectoryConfig> | Record<string, unknown> | null | undefined,
+  patch: { userName?: string; userSubtitle?: string; userInitials?: string },
+  now = Date.now()
+): DirectoryConfig {
+  const existingObj = existingRaw && typeof existingRaw === 'object' ? (existingRaw as Record<string, unknown>) : {};
+  const normalized = normalizeDirectoryConfig(existingObj);
+  const nextName =
+    patch.userName !== undefined ? patch.userName.trim() || DEFAULT_USER_NAME : normalized.userName;
+  const nextSubtitle =
+    patch.userSubtitle !== undefined
+      ? patch.userSubtitle.trim() || 'Sede Personal · Ecosistema'
+      : normalized.userSubtitle;
+  const nextInitials =
+    patch.userInitials !== undefined
+      ? patch.userInitials.trim().slice(0, 3).toUpperCase() || computeInitials(nextName)
+      : patch.userName !== undefined
+        ? computeInitials(nextName)
+        : normalized.userInitials;
+
+  return {
+    ...existingObj,
+    ...normalized,
+    userName: nextName,
+    userSubtitle: nextSubtitle,
+    userInitials: nextInitials,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Qué hacer antes de subir desde Atelier. `identityEditBase` es la fecha del catálogo sobre el que se editó el
+ * nombre aquí (null = Atelier no tocó nada): sin edición propia, una nube igual o más nueva se aplica tal cual.
+ */
+export function planDirectoryPush(
+  local: Record<string, unknown>,
+  remote: { payload: Record<string, unknown>; updatedAt: number } | null,
+  identityEditBase: number | null
+): { action: 'apply' | 'push'; config: DirectoryConfig } {
+  const localTs = Number(local.updatedAt) || 0;
+  if (!remote?.payload) {
+    return { action: 'push', config: normalizeDirectoryConfig({ ...local, updatedAt: localTs || Date.now() }) };
+  }
+  if (identityEditBase === null && remote.updatedAt >= localTs) {
+    return { action: 'apply', config: normalizeDirectoryConfig({ ...remote.payload, updatedAt: remote.updatedAt }) };
+  }
+  const remoteCatalogIsNewer = remote.updatedAt > (identityEditBase ?? localTs);
+  const me = normalizeDirectoryConfig(local);
+  const config = mergeDirectoryIdentity(
+    remoteCatalogIsNewer ? remote.payload : local,
+    { userName: me.userName, userSubtitle: me.userSubtitle, userInitials: me.userInitials },
+    Math.max(localTs, remote.updatedAt + 1)
+  );
+  return { action: 'push', config };
+}
+
 class DirectoryStore {
+  private identityEditBase: number | null = null;
   private config: DirectoryConfig;
   private listeners = new Set<() => void>();
   private pushTimer = 0;
@@ -87,48 +165,83 @@ class DirectoryStore {
     this.config = this.load();
   }
 
-  private load(): DirectoryConfig {
+  private readRawFromStorage(): Record<string, unknown> | null {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return defaultDirectoryConfig();
-      return normalizeConfig(JSON.parse(raw) as Partial<DirectoryConfig>);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
     } catch {
-      return defaultDirectoryConfig();
+      return null;
     }
   }
 
+  private load(): DirectoryConfig {
+    const raw = this.readRawFromStorage();
+    return raw ? normalizeDirectoryConfig(raw) : defaultDirectoryConfig();
+  }
+
   private save(syncCloud = true): void {
-    this.config.updatedAt = Date.now();
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-    } catch {
-      // Ignore storage error
-    }
+    safeStorageSetItem(STORAGE_KEY, JSON.stringify(this.config), 'DirectoryStore.save');
     this.listeners.forEach((fn) => fn());
     if (syncCloud && cloudSync.isConfigured()) {
       window.clearTimeout(this.pushTimer);
       this.pushTimer = window.setTimeout(() => {
-        void cloudSync.pushScope('directory_config', this.config, this.config.updatedAt);
+        void this.pushNow();
       }, 500);
     }
   }
 
   public async pushNow(): Promise<boolean> {
     if (!cloudSync.isConfigured()) return false;
-    return cloudSync.pushScope('directory_config', this.config, this.config.updatedAt || Date.now());
+    const remote = await cloudSync.pullScope<Record<string, unknown>>('directory_config');
+    const local = this.readRawFromStorage() ?? (this.config as unknown as Record<string, unknown>);
+    const plan = planDirectoryPush(local, remote, this.identityEditBase);
+    if (plan.action === 'apply') {
+      this.applyRemote(plan.config, plan.config.updatedAt, true);
+      return true;
+    }
+    this.config = plan.config;
+    safeStorageSetItem(STORAGE_KEY, JSON.stringify(this.config), 'DirectoryStore.pushNow');
+    const ok = await cloudSync.pushScope('directory_config', this.config, this.config.updatedAt);
+    if (ok) this.identityEditBase = null;
+    return ok;
   }
 
   public applyRemote(raw: Partial<DirectoryConfig>, remoteUpdatedAt: number, force = false): boolean {
-    const clean = normalizeConfig({ ...raw, updatedAt: remoteUpdatedAt || raw.updatedAt });
+    const ts = Math.max(Number(remoteUpdatedAt) || 0, Number(raw?.updatedAt) || 0);
+    const clean = normalizeDirectoryConfig({ ...raw, updatedAt: ts });
     if (!force && clean.updatedAt <= this.config.updatedAt) return false;
     this.config = clean;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));
-    } catch {
-      // Ignore storage error
-    }
+    safeStorageSetItem(STORAGE_KEY, JSON.stringify(this.config), 'DirectoryStore.applyRemote');
     this.listeners.forEach((fn) => fn());
     return true;
+  }
+
+  /** El catálogo del Directorio solo se restaura entero si este equipo aún no tiene uno (TRA-21). */
+  public restoreFromBackup(raw: Partial<DirectoryConfig>): void {
+    if (!this.readRawFromStorage()) {
+      this.applyRemote({ ...raw, updatedAt: Date.now() }, Date.now(), true);
+      void this.pushNow();
+      return;
+    }
+    this.updateIdentity({ userName: raw.userName, userSubtitle: raw.userSubtitle, userInitials: raw.userInitials });
+  }
+
+  public syncFromStorage(): boolean {
+    const raw = this.readRawFromStorage();
+    if (!raw) return false;
+    const next = normalizeDirectoryConfig(raw);
+    if (
+      next.updatedAt !== this.config.updatedAt ||
+      next.userName !== this.config.userName ||
+      next.userInitials !== this.config.userInitials
+    ) {
+      this.config = next;
+      this.listeners.forEach((fn) => fn());
+      return true;
+    }
+    return false;
   }
 
   public subscribe(fn: () => void): () => void {
@@ -140,98 +253,16 @@ class DirectoryStore {
     return this.config;
   }
 
+  /** Atelier solo actualiza identidad (nombre, subtítulo, iniciales) preservando todo el resto del Directorio (TRA-21). */
   public updateIdentity(patch: {
     userName?: string;
     userSubtitle?: string;
     userInitials?: string;
-    ecosystemTitle?: string;
-    ecosystemSubtitle?: string;
-    companionUrls?: { unumbral?: string; arena?: string };
   }): void {
-    if (patch.userName !== undefined) {
-      this.config.userName = patch.userName.trim() || 'Joseph Marquina';
-      if (patch.userInitials === undefined) {
-        this.config.userInitials = computeInitials(this.config.userName);
-      }
-    }
-    if (patch.userSubtitle !== undefined) {
-      this.config.userSubtitle = patch.userSubtitle.trim() || 'Sede Personal · Ecosistema';
-    }
-    if (patch.userInitials !== undefined) {
-      this.config.userInitials =
-        patch.userInitials.trim().slice(0, 3).toUpperCase() || computeInitials(this.config.userName);
-    }
-    if (patch.ecosystemTitle !== undefined) {
-      this.config.ecosystemTitle = patch.ecosystemTitle.trim() || 'Ecosistema Atelier';
-    }
-    if (patch.ecosystemSubtitle !== undefined) {
-      this.config.ecosystemSubtitle =
-        patch.ecosystemSubtitle.trim() || 'Directorio Unificado · Estudio, Universidad y Entrenamiento';
-    }
-    if (patch.companionUrls) {
-      this.config.companionUrls = {
-        unumbral: patch.companionUrls.unumbral?.trim() ?? this.config.companionUrls.unumbral,
-        arena: patch.companionUrls.arena?.trim() ?? this.config.companionUrls.arena,
-      };
-    }
-    this.save();
-  }
-
-  public setCategory(cat: 'all' | DirectoryCategory): void {
-    this.config.activeCategory = cat;
-    this.save();
-  }
-
-  public togglePin(id: string): void {
-    const idx = this.config.pinnedIds.indexOf(id);
-    if (idx >= 0) this.config.pinnedIds.splice(idx, 1);
-    else this.config.pinnedIds.unshift(id);
-    this.save();
-  }
-
-  public toggleHide(id: string): void {
-    const idx = this.config.hiddenIds.indexOf(id);
-    if (idx >= 0) this.config.hiddenIds.splice(idx, 1);
-    else this.config.hiddenIds.push(id);
-    this.save();
-  }
-
-  public moveItem(id: string, dir: -1 | 1): void {
-    const allIds = Array.from(
-      new Set([...this.config.order, ...this.config.customLinks.map((c) => c.id)])
-    );
-    const idx = allIds.indexOf(id);
-    if (idx < 0) return;
-    const target = idx + dir;
-    if (target < 0 || target >= allIds.length) return;
-    [allIds[idx], allIds[target]] = [allIds[target], allIds[idx]];
-    this.config.order = allIds;
-    this.save();
-  }
-
-  public addCustomLink(link: Omit<CustomDirectoryLink, 'id'>): CustomDirectoryLink {
-    const item: CustomDirectoryLink = {
-      ...link,
-      id: `custom-${Date.now().toString(36)}`,
-    };
-    this.config.customLinks.push(item);
-    this.config.order.push(item.id);
-    this.save();
-    return item;
-  }
-
-  public removeCustomLink(id: string): void {
-    this.config.customLinks = this.config.customLinks.filter((l) => l.id !== id);
-    this.config.order = this.config.order.filter((x) => x !== id);
-    this.config.pinnedIds = this.config.pinnedIds.filter((x) => x !== id);
-    this.config.hiddenIds = this.config.hiddenIds.filter((x) => x !== id);
-    this.save();
-  }
-
-  public resetLayout(): void {
-    this.config.hiddenIds = [];
-    this.config.order = [...DEFAULT_DIRECTORY_ORDER, ...this.config.customLinks.map((c) => c.id)];
-    this.save();
+    const latestOnDisk = this.readRawFromStorage() ?? (this.config as unknown as Record<string, unknown>);
+    this.identityEditBase ??= Number(latestOnDisk.updatedAt) || 0;
+    this.config = mergeDirectoryIdentity(latestOnDisk, patch, Date.now());
+    this.save(true);
   }
 }
 

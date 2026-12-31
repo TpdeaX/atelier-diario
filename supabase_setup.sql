@@ -2,9 +2,11 @@
 -- Ecosistema OMNI (Directorio, Atelier Diario, UNUmbral, OMNI ARENA)
 -- Acceso solo para tu usuario. Se puede ejecutar las veces que haga falta.
 --
--- ANTES: Supabase -> Authentication -> Users -> Add user -> Create new user
---        (tu correo y una contraseña, con "Auto Confirm User" marcado)
---        e inicia sesión con él en tus apps.
+-- ANTES: 1) Supabase -> Authentication -> Users -> Add user -> Create new user
+--           (tu correo y una contraseña, con "Auto Confirm User" marcado).
+--        2) Supabase -> Authentication -> Providers / Sign In -> DESACTIVA
+--           "Allow new users to sign up" para que nadie más pueda registrarse.
+--        3) Inicia sesión con tu usuario en tus apps.
 -- DESPUÉS: pega todo esto en SQL Editor -> New query -> Run.
 -- =====================================================================
 

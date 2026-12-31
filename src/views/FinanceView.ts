@@ -6,7 +6,8 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, FinanceTransaction } from '../types';
-import { askDialog, bindCustomControls, renderCustomSelect, showToast } from '../ui/CustomControls';
+import { announce, bindCustomControls, confirmDanger, renderCustomSelect, showToast } from '../ui/CustomControls';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 import { bindPagination, clampPage, renderPagination, totalPages } from '../ui/Pagination';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
@@ -81,6 +82,7 @@ export class FinanceView {
   private quizPicked: number | null = null;
   private txPage = 1;
   private alertsOpen = false;
+  private reshuffles = 0;
 
   private computeBudgetAlerts(): { level: 'warn' | 'ok'; title: string; detail: string }[] {
     const txs = lifeStore.get().progress.finance.transactions;
@@ -90,13 +92,17 @@ export class FinanceView {
     const need = sum('need');
     const want = sum('want');
     const saving = sum('saving');
-    const base = Math.max(1, income || need + want + saving);
     if (txs.length === 0) return [];
+    // Sin ingresos no hay base para la regla: cualquier gasto saldría como «100 %» (LIF-39).
+    if (income === 0) {
+      return [{ level: 'warn', title: 'Falta registrar un ingreso', detail: 'Añade tu ingreso para calcular la regla 50/30/20.' }];
+    }
+    const base = income;
     const needPct = Math.round((need / base) * 100);
     const wantPct = Math.round((want / base) * 100);
     const savingPct = Math.round((saving / base) * 100);
     const alerts: { level: 'warn' | 'ok'; title: string; detail: string }[] = [];
-    if (income > 0 && need + want + saving > income) {
+    if (need + want + saving > income) {
       alerts.push({
         level: 'warn',
         title: 'Gasto por encima de ingresos',
@@ -117,7 +123,7 @@ export class FinanceView {
         detail: 'Reduce compras impulsivas o ocio esta semana para volver a <= 30%.',
       });
     }
-    if (income > 0 && savingPct < 20) {
+    if (savingPct < 20) {
       alerts.push({
         level: 'warn',
         title: `Ahorro en ${savingPct}% (meta 20%)`,
@@ -129,7 +135,7 @@ export class FinanceView {
 
   private getQuizPool(diff: DifficultyLevel): FinanceQuizItem[] {
     const byDiff = FINANCE_QUIZ_CASES.filter((q) => q.difficulty === diff);
-    return byDiff.length > 0 ? byDiff : FINANCE_QUIZ_CASES;
+    return shuffleBySeed(byDiff.length > 0 ? byDiff : FINANCE_QUIZ_CASES, daySeed(this.reshuffles), (q) => q.id);
   }
 
   public render(container: HTMLElement): void {
@@ -250,10 +256,11 @@ export class FinanceView {
     const saving = sum('saving');
     const net = income - need - want - saving;
 
-    const base = Math.max(1, income || need + want + saving);
-    const needPct = Math.round((need / base) * 100);
-    const wantPct = Math.round((want / base) * 100);
-    const savingPct = Math.round((saving / base) * 100);
+    const pct = (n: number) => (income > 0 ? Math.round((n / income) * 100) : 0);
+    const needPct = pct(need);
+    const wantPct = pct(want);
+    const savingPct = pct(saving);
+    const shown = (n: number) => (income > 0 ? `${n}%` : '—');
 
     const kindLabels: Record<FinanceTransaction['kind'], string> = {
       income: 'Ingreso',
@@ -265,6 +272,7 @@ export class FinanceView {
     return `
       <section class="al-panel">
         <h2>Registrar movimiento rápido</h2>
+        ${income === 0 && prog.transactions.length > 0 ? '<p class="al-muted">Registra un ingreso para ver los porcentajes 50/30/20.</p>' : ''}
         <form id="al-fin-tx-form" class="al-form-grid-3" style="margin-top:8px">
           <label>
             <span>Tipo</span>
@@ -295,17 +303,17 @@ export class FinanceView {
 
         <div class="al-study-grid" style="margin-top:14px">
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Necesidades</strong><span class="al-mastery-badge ${needPct > 50 ? 'is-warn' : ''}">${needPct}% (meta ≤ 50%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Necesidades</strong><span class="al-mastery-badge ${needPct > 50 ? 'is-warn' : ''}">${shown(needPct)} (meta ≤ 50%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, needPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, need)}</span>
           </div>
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Deseos</strong><span class="al-mastery-badge ${wantPct > 30 ? 'is-warn' : ''}">${wantPct}% (meta ≤ 30%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Deseos</strong><span class="al-mastery-badge ${wantPct > 30 ? 'is-warn' : ''}">${shown(wantPct)} (meta ≤ 30%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, wantPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, want)}</span>
           </div>
           <div class="al-study-card">
-            <div class="al-didactic-prog-head"><strong>Ahorro</strong><span class="al-mastery-badge ${savingPct < 20 && income > 0 ? 'is-warn' : ''}">${savingPct}% (meta ≥ 20%)</span></div>
+            <div class="al-didactic-prog-head"><strong>Ahorro</strong><span class="al-mastery-badge ${savingPct < 20 && income > 0 ? 'is-warn' : ''}">${shown(savingPct)} (meta ≥ 20%)</span></div>
             <progress class="al-didactic-meter" value="${Math.min(100, savingPct)}" max="100"></progress>
             <span class="al-muted">${fmtMoney(cur, saving)}</span>
           </div>
@@ -472,7 +480,10 @@ export class FinanceView {
             <span class="al-mastery-badge">${difficultyLabel(item.difficulty)}</span>
             ${mastered ? '<span class="al-mastery-badge">Dominado</span>' : ''}
           </div>
-          <span class="al-mono-pill">Reto ${(idx % total) + 1}/${total}</span>
+          <div class="al-tool-group">
+            <span class="al-mono-pill">Reto ${(idx % total) + 1}/${total}</span>
+            <button type="button" class="al-btn al-btn-sm" id="al-fq-shuffle">Barajar</button>
+          </div>
         </div>
 
         <h2 style="margin:8px 0 12px">${esc(item.question)}</h2>
@@ -497,17 +508,13 @@ export class FinanceView {
             <strong>${isCorrect ? 'Respuesta correcta' : 'Regla financiera clave'}</strong>
             <p style="margin:0;font-size:0.9rem">${esc(item.explanation)}</p>
             <div class="al-tool-group" style="margin-top:6px">
-              <button type="button" class="al-btn al-btn-primary" id="al-fq-next">Siguiente reto</button>
+              <button type="button" class="al-btn al-btn-primary" id="al-fq-next">Siguiente → (${(idx % total) + 1}/${total})</button>
             </div>
           </div>`
             : ''
         }
       </section>
     `;
-  }
-
-  private async confirmDelete(title: string, message: string): Promise<boolean> {
-    return Boolean(await askDialog({ title, message, actions: [{ value: 'ok', label: 'Eliminar', danger: true }] }));
   }
 
   private bindEvents(container: HTMLElement, activeQuiz: FinanceQuizItem, quizLen: number): void {
@@ -556,7 +563,7 @@ export class FinanceView {
     container.querySelectorAll<HTMLButtonElement>('[data-ftx-del]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const tx = lifeStore.get().progress.finance.transactions.find((t) => t.id === btn.dataset.ftxDel);
-        if (!tx || !(await this.confirmDelete('Eliminar movimiento', `«${tx.label}» saldrá de tu presupuesto. No se puede deshacer.`))) return;
+        if (!tx || !(await confirmDanger('Eliminar movimiento', `«${tx.label}» saldrá de tu presupuesto. No se puede deshacer.`))) return;
         lifeStore.deleteFinanceTransaction(tx.id);
         const left = lifeStore.get().progress.finance.transactions.length;
         this.txPage = clampPage(this.txPage, totalPages(left, TX_PAGE_SIZE));
@@ -589,7 +596,7 @@ export class FinanceView {
     container.querySelectorAll<HTMLButtonElement>('[data-fg-del]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const goal = lifeStore.get().progress.finance.goals.find((g) => g.id === btn.dataset.fgDel);
-        if (!goal || !(await this.confirmDelete('Eliminar meta', `«${goal.title}» y su avance se borrarán. No se puede deshacer.`))) return;
+        if (!goal || !(await confirmDanger('Eliminar meta', `«${goal.title}» y su avance se borrarán. No se puede deshacer.`))) return;
         lifeStore.deleteFinanceGoal(goal.id);
         this.render(container);
         showToast('Meta eliminada');
@@ -617,7 +624,15 @@ export class FinanceView {
         this.quizPicked = pick;
         lifeStore.recordFinanceQuiz(activeQuiz.id, pick === activeQuiz.correctIndex);
         this.render(container);
+        announce(pick === activeQuiz.correctIndex ? 'Respuesta correcta' : 'Respuesta incorrecta: revisa la regla clave');
       });
+    });
+
+    container.querySelector('#al-fq-shuffle')?.addEventListener('click', () => {
+      this.reshuffles += 1;
+      this.quizPicked = null;
+      lifeStore.updateProgress('finance', { quizIdx: 0 });
+      this.render(container);
     });
 
     container.querySelector('#al-fq-next')?.addEventListener('click', () => {

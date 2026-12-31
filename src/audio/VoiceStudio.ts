@@ -76,6 +76,7 @@ class VoiceStudioEngine {
   private rain: { ctx: AudioContext; gain: GainNode; nodes: AudioScheduledSourceNode[] } | null = null;
   private drone: { ctx: AudioContext; gain: GainNode; nodes: AudioScheduledSourceNode[] } | null = null;
   private pulse: { ctx: AudioContext; timer: number } | null = null;
+  private micRequestToken = 0;
 
   private ensureCtx(): AudioContext {
     if (!this.ctx) {
@@ -267,8 +268,19 @@ class VoiceStudioEngine {
         master.gain.setValueAtTime(Math.max(0.001, master.gain.value), now);
         master.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
         oscs.forEach((osc) => osc.stop(now + 0.16));
+        oscs[0].onended = () => {
+          try {
+            master.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        };
       } catch {
-        // Ignore already stopped oscillators
+        try {
+          master.disconnect();
+        } catch {
+          // Ignore
+        }
       }
     };
 
@@ -316,6 +328,14 @@ class VoiceStudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
     osc.connect(g);
     g.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        g.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
     osc.start(t);
     osc.stop(t + 1.45);
   }
@@ -343,8 +363,17 @@ class VoiceStudioEngine {
       gain.gain.cancelScheduledValues(now);
       gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + sec);
-      nodes.forEach((n) => {
+      nodes.forEach((n, idx) => {
         try {
+          if (idx === 0) {
+            n.onended = () => {
+              try {
+                gain.disconnect();
+              } catch {
+                // Ignore
+              }
+            };
+          }
           n.stop(now + sec + 0.05);
         } catch {
           // ya detenido
@@ -419,6 +448,14 @@ class VoiceStudioEngine {
         g.gain.exponentialRampToValueAtTime(0.0001, when + 0.2);
         osc.connect(g);
         g.connect(ctx.destination);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            g.disconnect();
+          } catch {
+            // Ignore
+          }
+        };
         osc.start(when);
         osc.stop(when + 0.24);
       };
@@ -499,13 +536,20 @@ class VoiceStudioEngine {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Tu navegador no soporta captura de micrófono.');
     }
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const token = ++this.micRequestToken;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
       },
     });
+    // Si se llamó a stopMic() mientras se esperaba el permiso del usuario, cerramos todas las pistas de inmediato.
+    if (token !== this.micRequestToken) {
+      stream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
+    this.stream = stream;
     this.source = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 4096;
@@ -515,6 +559,7 @@ class VoiceStudioEngine {
   }
 
   public stopMic(): void {
+    this.micRequestToken += 1;
     if (this.source) {
       this.source.disconnect();
       this.source = null;

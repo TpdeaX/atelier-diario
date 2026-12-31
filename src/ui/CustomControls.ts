@@ -460,6 +460,26 @@ export function askDialog(opts: AskDialogOptions): Promise<{ value: string; text
   });
 }
 
+let liveRegion: HTMLElement | null = null;
+
+/** Anuncia un resultado a lectores de pantalla. La región persiste aunque la vista se repinte (TRA-05). */
+export function announce(message: string): void {
+  if (!liveRegion?.isConnected) {
+    liveRegion = document.createElement('div');
+    liveRegion.className = 'al-sr-only';
+    liveRegion.setAttribute('aria-live', 'polite');
+    document.body.appendChild(liveRegion);
+  }
+  const region = liveRegion;
+  region.textContent = '';
+  window.setTimeout(() => (region.textContent = message), 30);
+}
+
+/** Confirmación única para borrados y limpiezas (LIF-33). */
+export async function confirmDanger(title: string, message: string, label = 'Eliminar'): Promise<boolean> {
+  return Boolean(await askDialog({ title, message, actions: [{ value: 'ok', label, danger: true }] }));
+}
+
 export function showToast(message: string, ms = 2800): void {
   document.getElementById('al-toast')?.remove();
   const el = document.createElement('div');

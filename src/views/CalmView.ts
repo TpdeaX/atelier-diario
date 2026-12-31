@@ -12,8 +12,9 @@ import {
 import { Icons } from '../icons';
 import { lifeStore } from '../state/LifeStore';
 import type { CalmPatternId } from '../types';
-import { bindCustomControls, renderCustomSelect } from '../ui/CustomControls';
+import { announce, bindCustomControls, confirmDanger, renderCustomSelect } from '../ui/CustomControls';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
+import { bindPagination, paginate } from '../ui/Pagination';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
 type CalmTab = 'sos' | 'reframe' | 'checkin';
@@ -122,6 +123,8 @@ export class CalmView {
 
   // Reencuadre búsqueda y borrador (para precargar ejemplos)
   private reframeSearch = '';
+  private reframePage = 1;
+  private checkinPage = 1;
   private draftWorry = '';
   private draftControl = '';
   private draftStep = '';
@@ -179,7 +182,11 @@ export class CalmView {
     if (this.tab === 'sos') this.syncAllSos();
   }
 
-  /** Abre el modo SOS Pánico Ahora (acceso directo `#calm?sos=1` o `#sos`). */
+  public isBusy(): boolean {
+    return this.breathingRunning || this.pmrRunning;
+  }
+
+  /** Abre el modo SOS Pánico Ahora (acceso directo `?ver=calm&sos=1`). */
   public enterSosMode(container?: HTMLElement): void {
     if (container) this.container = container;
     this.hydrateFromStore();
@@ -207,6 +214,8 @@ export class CalmView {
     this.stopPmr();
     voiceStudio.stopAllCalmAudio();
     this.container = null;
+    // Al volver a montar se relee lo guardado, incluido lo que llegó de otro equipo (LIF-42).
+    this.hydrated = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -391,15 +400,6 @@ export class CalmView {
 
   private renderReframe(): string {
     const profile = lifeStore.get();
-    const query = this.reframeSearch.trim().toLowerCase();
-    const filteredReframes = query
-      ? profile.reframeLog.filter(
-          (r) =>
-            r.worry.toLowerCase().includes(query) ||
-            r.control.toLowerCase().includes(query) ||
-            r.nextStep.toLowerCase().includes(query)
-        )
-      : profile.reframeLog;
 
     return `
       <div class="al-page al-calm-page">
@@ -448,51 +448,82 @@ export class CalmView {
           <form class="al-reframe-form" id="al-reframe-form">
             <label>
               <span>1. ¿Qué está pasando o qué te preocupa hoy?</span>
-              <textarea id="al-rf-worry" rows="2" placeholder="Ej. Me equivoqué en algo importante / siento que no avanzo...">${esc(this.draftWorry)}</textarea>
+              <textarea id="al-rf-worry" rows="2" placeholder="Ej.: Me equivoqué en algo importante y siento que no avanzo.">${esc(this.draftWorry)}</textarea>
             </label>
             <label>
               <span>2. ¿Qué parte SÍ depende de ti ahora mismo?</span>
-              <textarea id="al-rf-control" rows="2" placeholder="Ej. Descansar hoy, corregir solo una parte, pedir ayuda o practicar 5 minutos...">${esc(this.draftControl)}</textarea>
+              <textarea id="al-rf-control" rows="2" placeholder="Ej.: Corregir solo una parte y pedir ayuda.">${esc(this.draftControl)}</textarea>
             </label>
             <label>
               <span>3. Un paso amable de 5 minutos que harás hoy</span>
-              <input type="text" id="al-rf-step" value="${esc(this.draftStep)}" placeholder="Ej. Tomar un vaso de agua y hacer una cosa pequeña sin juzgarme" />
+              <input type="text" id="al-rf-step" value="${esc(this.draftStep)}" placeholder="Ej.: Tomar un vaso de agua y ordenar mi mesa" />
             </label>
             <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar en mi cuaderno privado</span></button>
           </form>
 
           <div class="al-reframe-history" style="margin-top:16px;">
             <div class="al-card-head" style="margin-bottom:10px;">
-              <h3>Tus reencuadres guardados (${filteredReframes.length}${query ? ` de ${profile.reframeLog.length}` : ''})</h3>
+              <h3>Tus reencuadres guardados (${profile.reframeLog.length})</h3>
               ${
                 profile.reframeLog.length > 0
-                  ? `<input type="search" id="al-rf-search" value="${esc(this.reframeSearch)}" placeholder="Buscar en tus reencuadres..." style="max-width:260px;" />`
+                  ? `<input type="search" id="al-rf-search" value="${esc(this.reframeSearch)}" placeholder="Ej.: trabajo, examen, descanso" aria-label="Buscar en tus reencuadres" style="max-width:260px;" />`
                   : ''
               }
             </div>
-            ${
-              profile.reframeLog.length === 0
-                ? '<p class="al-muted">Aún no escribiste ninguno. Se guardan localmente y se sincronizan en Supabase.</p>'
-                : filteredReframes.length === 0
-                  ? '<p class="al-muted">No hay reencuadres que coincidan con tu búsqueda.</p>'
-                  : filteredReframes
-                      .map(
-                        (r) => `
-                  <div class="al-reframe-item">
-                    <div class="al-card-head">
-                      <strong>Paso elegido: ${esc(r.nextStep)}</strong>
-                      <button type="button" class="al-icon-btn" data-del-reframe="${esc(r.id)}" title="Eliminar reencuadre">${Icons.trash(14)}</button>
-                    </div>
-                    <p style="margin:4px 0 2px;"><strong>Preocupación:</strong> ${esc(r.worry)}</p>
-                    <p style="margin:0 0 4px;"><strong>Lo que controlo:</strong> ${esc(r.control)}</p>
-                    <small>${new Date(r.createdAt).toLocaleDateString('es-ES')}</small>
-                  </div>`
-                      )
-                      .join('')
-            }
+            <div id="al-rf-list">${this.renderReframeList()}</div>
           </div>
         </section>
       </div>`;
+  }
+
+  private renderReframeList(): string {
+    const log = lifeStore.get().reframeLog;
+    if (log.length === 0) {
+      return '<p class="al-muted">Aún no escribiste ninguno. Se guardan localmente y se sincronizan en Supabase.</p>';
+    }
+    const query = this.reframeSearch.trim().toLowerCase();
+    const found = query
+      ? log.filter((r) => [r.worry, r.control, r.nextStep].some((t) => t.toLowerCase().includes(query)))
+      : log;
+    if (found.length === 0) return '<p class="al-muted">No hay reencuadres que coincidan con tu búsqueda.</p>';
+
+    const page = paginate('calm-reframes', found, this.reframePage, 8);
+    return (
+      page.items
+        .map(
+          (r) => `
+        <div class="al-reframe-item">
+          <div class="al-card-head">
+            <strong>Paso elegido: ${esc(r.nextStep)}</strong>
+            <button type="button" class="al-icon-btn" data-del-reframe="${esc(r.id)}" title="Eliminar reencuadre">${Icons.trash(14)}</button>
+          </div>
+          <p style="margin:4px 0 2px;"><strong>Preocupación:</strong> ${esc(r.worry)}</p>
+          <p style="margin:0 0 4px;"><strong>Lo que controlo:</strong> ${esc(r.control)}</p>
+          <small>${new Date(r.createdAt).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</small>
+        </div>`
+        )
+        .join('') + page.nav
+    );
+  }
+
+  private bindReframeList(container: HTMLElement): void {
+    const refresh = () => {
+      const list = container.querySelector('#al-rf-list');
+      if (!list) return;
+      list.innerHTML = this.renderReframeList();
+      this.bindReframeList(container);
+    };
+    bindPagination(container, 'calm-reframes', (p) => {
+      this.reframePage = p;
+      refresh();
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-del-reframe]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar reencuadre', 'Se borrará de tu cuaderno privado.'))) return;
+        lifeStore.deleteReframe(btn.dataset.delReframe!);
+        if (this.container) this.render(this.container);
+      });
+    });
   }
 
   private computeAverageDrop(): number | null {
@@ -504,6 +535,7 @@ export class CalmView {
 
   private renderCheckin(): string {
     const checkins = lifeStore.get().progress.calm.checkins;
+    const page = paginate('calm-checkins', checkins, this.checkinPage, 12);
     const avgDrop = this.computeAverageDrop();
     const avgBefore =
       checkins.length > 0
@@ -568,7 +600,7 @@ export class CalmView {
 
               <label style="display:flex; flex-direction:column; gap:5px;">
                 <span style="font-size:0.86rem; font-weight:600;">4. Nota breve (opcional)</span>
-                <textarea id="al-checkin-note" class="al-inline-note" placeholder="Ej. Soltar la mandíbula y 4 ciclos 3-6 me bajaron las palpitaciones...">${esc(this.checkinNote)}</textarea>
+                <textarea id="al-checkin-note" class="al-inline-note" placeholder="Ej.: Soltar la mandíbula y 4 ciclos 3-6 me bajaron las palpitaciones.">${esc(this.checkinNote)}</textarea>
               </label>
 
               <div class="al-tool-group">
@@ -598,8 +630,7 @@ export class CalmView {
               checkins.length === 0
                 ? '<p class="al-muted">Aún no tienes registros emocionales. Guarda tu primer antes y después para medir qué técnica te ayuda más.</p>'
                 : `<div class="al-study-grid">
-                    ${checkins
-                      .slice(0, 12)
+                    ${page.items
                       .map((c) => {
                         const drop = c.before - c.after;
                         const deltaText = drop > 0 ? `-${drop} pts` : drop === 0 ? 'Sin cambio' : `+${Math.abs(drop)} pts`;
@@ -614,7 +645,7 @@ export class CalmView {
                           </div>`;
                       })
                       .join('')}
-                  </div>`
+                  </div>${page.nav}`
             }
           </section>
         </div>
@@ -730,25 +761,18 @@ export class CalmView {
     });
 
     container.querySelector('#al-rf-search')?.addEventListener('input', (e) => {
-      const input = e.target as HTMLInputElement;
-      const pos = input.selectionStart ?? input.value.length;
-      this.reframeSearch = input.value;
-      if (this.container) {
-        this.render(this.container);
-        const nextInput = this.container.querySelector<HTMLInputElement>('#al-rf-search');
-        if (nextInput) {
-          nextInput.focus();
-          nextInput.setSelectionRange(pos, pos);
-        }
-      }
+      this.reframeSearch = (e.target as HTMLInputElement).value;
+      this.reframePage = 1;
+      const list = container.querySelector('#al-rf-list');
+      if (!list) return;
+      list.innerHTML = this.renderReframeList();
+      this.bindReframeList(container);
     });
+    this.bindReframeList(container);
 
-    container.querySelectorAll<HTMLButtonElement>('[data-del-reframe]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.delReframe!;
-        lifeStore.deleteReframe(id);
-        if (this.container) this.render(this.container);
-      });
+    bindPagination(container, 'calm-checkins', (p) => {
+      this.checkinPage = p;
+      if (this.container) this.render(this.container);
     });
 
     // Checkin controls
@@ -786,7 +810,9 @@ export class CalmView {
       });
       this.checkinNote = '';
       this.checkinSavedNotice = 'Registro emocional guardado en tu historial.';
+      this.checkinPage = 1;
       if (this.container) this.render(this.container);
+      announce(this.checkinSavedNotice);
     });
   }
 

@@ -80,6 +80,7 @@ export interface SavedCanvasStroke {
   opacity: number;
   eraser: boolean;
   tool?: 'pencil' | 'ruler' | 'shader' | 'eraser';
+  symmetry?: DrawingSymmetry;
   points: [number, number, number][];
 }
 
@@ -443,16 +444,36 @@ const MODULE_IDS: readonly ModuleId[] = [
   'guides',
 ];
 
-/** Interpreta `#calm?sos=1`, `#sos` y `#<modulo>`; cualquier otra cosa cae a home. */
+/** Interpreta `#calm?sos=1`, `#sos`, `#<modulo>` y también `?ver=<modulo>&sos=1`; cualquier otra cosa cae a home. */
 export function parseHashRoute(rawHash: string): { moduleId: ModuleId; sos: boolean } {
-  const clean = (rawHash || '').replace(/^#/, '').trim();
+  const clean = (rawHash || '').trim();
   if (!clean) return { moduleId: 'home', sos: false };
-  const [path, query = ''] = clean.split('?');
+  if (clean.startsWith('?')) {
+    const params = new URLSearchParams(clean);
+    const ver = (params.get('ver') || '').trim().toLowerCase();
+    if (!ver) return { moduleId: 'home', sos: false };
+    if (ver === 'sos') return { moduleId: 'calm', sos: true };
+    if (!(MODULE_IDS as readonly string[]).includes(ver)) return { moduleId: 'home', sos: false };
+    const sos = ver === 'calm' && params.get('sos') === '1';
+    return { moduleId: ver as ModuleId, sos };
+  }
+  const stripped = clean.replace(/^#/, '').trim();
+  if (!stripped) return { moduleId: 'home', sos: false };
+  const [path, query = ''] = stripped.split('?');
   const name = path.toLowerCase();
   if (name === 'sos') return { moduleId: 'calm', sos: true };
   if (!(MODULE_IDS as readonly string[]).includes(name)) return { moduleId: 'home', sos: false };
   const sos = name === 'calm' && new URLSearchParams(query).get('sos') === '1';
   return { moduleId: name as ModuleId, sos };
+}
+
+/** Soporte dual (LIF-16): prioriza `?ver=modulo&sos=1` y mantiene compatibilidad con `#modulo?sos=1`. */
+export function parseLocationRoute(search: string, hash: string): { moduleId: ModuleId; sos: boolean } {
+  const params = new URLSearchParams(search || '');
+  if (params.has('ver')) {
+    return parseHashRoute(`?${params.toString()}`);
+  }
+  return parseHashRoute(hash);
 }
 
 export type EcoAppId = 'directorio' | 'atelier' | 'unumbral' | 'arena';
@@ -630,6 +651,12 @@ export interface LifeProfile {
   dailyStreak: number;
   lastActiveDay: string;
   todayHabits: Record<HabitKey, boolean>;
+  /** Historial compacto de hábitos completados por día local (últimos 90 días). */
+  dailyHistory?: Record<string, string[]>;
+  /** Nivel máximo alcanzado por el usuario para que nunca baje al ajustar denominadores. */
+  maxLevelReached?: number;
+  /** Marcas de borrado (tombstones) de cuadernos para evitar que revivan al sincronizar. */
+  deletedNotebooks?: Record<string, number>;
   favoritePhraseIds: string[];
   customPhrases: PhraseItem[];
   vaultStatuses: Record<string, VaultStatus>;
