@@ -15,6 +15,35 @@ const MAX_ENTRIES = 12;
 const APPS = new Set(['atelier', 'unumbral', 'arena', 'directorio']);
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 
+const APP_ROUTE: Record<SharedRecentEntry['app'], string> = {
+  directorio: '../directorio/',
+  atelier: '../atelier-diario/',
+  unumbral: '../UNUmbral/',
+  arena: '../omni-arena/',
+};
+
+/** Convierte URLs locales (localhost / 127.0.0.1 / IP LAN) a rutas relativas seguras para la nube (TRA-29). */
+export function normalizeRecentHref(app: SharedRecentEntry['app'], rawHref: string): string {
+  const href = (rawHref || '').trim();
+  if (!href) return '';
+  if (!/^(https?:\/\/|\/|\.{1,2}\/|#|\?)/i.test(href)) return '';
+  if (/^https?:\/\//i.test(href)) {
+    try {
+      const u = new URL(href);
+      const isLocal =
+        u.hostname === 'localhost' ||
+        u.hostname === '127.0.0.1' ||
+        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname);
+      if (isLocal) {
+        return `${APP_ROUTE[app]}${u.search}${u.hash}`;
+      }
+    } catch {
+      return '';
+    }
+  }
+  return href;
+}
+
 /** Los datos vienen de otra app o de la nube: se validan y se descarta cualquier href que no sea web. */
 export function mergeRecents(...lists: unknown[]): SharedRecentEntry[] {
   const byKey = new Map<string, SharedRecentEntry>();
@@ -22,13 +51,14 @@ export function mergeRecents(...lists: unknown[]): SharedRecentEntry[] {
     if (!Array.isArray(list)) continue;
     for (const raw of list as Partial<SharedRecentEntry>[]) {
       if (!raw || !APPS.has(raw.app ?? '') || !raw.id || !raw.title || typeof raw.href !== 'string') continue;
-      if (!/^(https?:\/\/|\/|\.{1,2}\/|#)/i.test(raw.href)) continue;
+      const cleanHref = normalizeRecentHref(raw.app!, raw.href);
+      if (!cleanHref) continue;
       const entry: SharedRecentEntry = {
         app: raw.app!,
         id: String(raw.id),
         title: String(raw.title),
         subtitle: String(raw.subtitle ?? ''),
-        href: raw.href,
+        href: cleanHref,
         updatedAt: Number(raw.updatedAt) || 0,
       };
       const key = `${entry.app}:${entry.id}`;

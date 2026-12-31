@@ -1,5 +1,7 @@
 // Sesión de Supabase Auth compartida por las apps del ecosistema (mismo origen, misma clave de localStorage).
 // Copia idéntica en directorio, omni-arena y omni-life; UNUmbral tiene la suya en lib/cloudSession.js.
+import { notifyStorageQuotaExceeded } from './ErrorLog.ts';
+
 export const SESSION_KEY = 'omni_cloud_session_v1';
 
 interface Project {
@@ -41,7 +43,7 @@ interface TokenResponse {
   user?: { email?: string };
 }
 
-function store(url: string, data: TokenResponse): CloudSession {
+function store(url: string, data: TokenResponse): { session: CloudSession; stored: boolean } {
   const session: CloudSession = {
     url,
     email: data.user?.email ?? '',
@@ -49,15 +51,26 @@ function store(url: string, data: TokenResponse): CloudSession {
     refreshToken: data.refresh_token,
     expiresAt: Date.now() + data.expires_in * 1000,
   };
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  return session;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    return { session, stored: true };
+  } catch (err) {
+    notifyStorageQuotaExceeded('cloudSession', err);
+    return { session, stored: false };
+  }
 }
 
 export async function signIn(p: Project, email: string, password: string): Promise<{ ok: boolean; message: string }> {
   try {
     const res = await requestToken(p, 'password', { email: email.trim(), password });
     if (res.ok) {
-      store(p.supabaseUrl, (await res.json()) as TokenResponse);
+      const saved = store(p.supabaseUrl, (await res.json()) as TokenResponse);
+      if (!saved.stored) {
+        return {
+          ok: false,
+          message: 'Sesión validada, pero el almacenamiento del navegador está lleno. Exporta tu respaldo y libera espacio.',
+        };
+      }
       return { ok: true, message: 'Sesión iniciada.' };
     }
     const error = (await res.json().catch(() => ({}))) as { error_code?: string };
@@ -97,7 +110,7 @@ async function refresh(p: Project): Promise<string | null> {
       // Si mientras llegaba cerraron sesión o entraron de nuevo, no se pisa.
       const now = getSession(p.supabaseUrl);
       if (now?.refreshToken !== s.refreshToken) return now?.accessToken ?? null;
-      return store(p.supabaseUrl, data).accessToken;
+      return store(p.supabaseUrl, data).session.accessToken;
     }
     // Sesión revocada o vencida: se cierra para que la app pida entrar otra vez.
     if ([400, 401, 403].includes(res.status) && getSession(p.supabaseUrl)?.refreshToken === s.refreshToken) {

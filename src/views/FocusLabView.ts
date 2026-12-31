@@ -10,7 +10,10 @@ import {
 import { Icons } from '../icons';
 import { computeSm2Review, formatSm2IntervalEs, lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, FlashcardItem, Sm2Rating } from '../types';
+import { announce, confirmDanger } from '../ui/CustomControls';
+import { debounce } from '../ui/debounce';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 import { renderYoutubeJumpCard } from '../ui/YoutubeJumpCard';
 
@@ -176,6 +179,13 @@ export class FocusLabView {
   private speakingTimer = 0;
   private fillerCounts: Record<string, number> = { eh: 0, este: 0, osea: 0, tipo: 0, bueno: 0 };
   private transcriptText = '';
+  /** Lo que cuenta el dictado va aparte de lo que se marca a mano: ninguno pisa al otro (LIF-27). */
+  private voiceFillers: Record<string, number> = {};
+  private reshuffles = 0;
+  /** Tarjeta en pantalla; `holding` la mantiene tras responder aunque salga de la cola (LIF-22). */
+  private shown: { id: string; pos: number; total: number; fromDue: boolean } | null = null;
+  private holding = false;
+  private saveDraft = debounce((id: string, val: string) => lifeStore.saveRecallDraft(id, val));
   private speechRec: { stop?: () => void } | null = null;
   private micStatus = '';
   private rubricChecked = new Set<string>();
@@ -238,15 +248,30 @@ export class FocusLabView {
   }
 
   private getPromptsForDifficulty(diff: DifficultyLevel): OratoryPrompt[] {
-    if (diff === 'basico') {
-      const short = ORATORY_PROMPTS.filter((p) => p.durationSec <= 45);
-      return short.length > 0 ? short : ORATORY_PROMPTS;
-    }
-    if (diff === 'avanzado') {
-      const long = ORATORY_PROMPTS.filter((p) => p.durationSec >= 50);
-      return long.length > 0 ? long : ORATORY_PROMPTS;
-    }
-    return ORATORY_PROMPTS;
+    const subset =
+      diff === 'basico'
+        ? ORATORY_PROMPTS.filter((p) => p.durationSec <= 45)
+        : diff === 'avanzado'
+          ? ORATORY_PROMPTS.filter((p) => p.durationSec >= 50)
+          : [];
+    return shuffleBySeed(subset.length > 0 ? subset : ORATORY_PROMPTS, daySeed(this.reshuffles), (p) => p.id);
+  }
+
+  private fillerCount(key: string): number {
+    return (this.fillerCounts[key] ?? 0) + (this.voiceFillers[key] ?? 0);
+  }
+
+  private fillerTotal(): number {
+    return Object.keys(this.fillerCounts).reduce((sum, key) => sum + this.fillerCount(key), 0);
+  }
+
+  private resetFillers(): void {
+    this.fillerCounts = { eh: 0, este: 0, osea: 0, tipo: 0, bueno: 0 };
+    this.voiceFillers = {};
+  }
+
+  public isBusy(): boolean {
+    return this.speakingRunning || this.schulteInterval !== 0;
   }
 
   private getActivePrompt(): OratoryPrompt {
@@ -261,6 +286,11 @@ export class FocusLabView {
       window.clearInterval(this.schulteInterval);
       this.schulteInterval = 0;
     }
+    this.saveDraft.flush();
+    // Al volver a montar se relee lo guardado, incluido lo que llegó de otro equipo (LIF-42).
+    this.hydrated = false;
+    this.holding = false;
+    this.recallDraftCardId = '';
   }
 
   private stopSpeaking(): void {
@@ -280,7 +310,7 @@ export class FocusLabView {
   }
 
   private getAllCards(): FlashcardItem[] {
-    return [...lifeStore.get().customFlashcards, ...FLASHCARDS_BANK];
+    return [...lifeStore.get().customFlashcards, ...shuffleBySeed(FLASHCARDS_BANK, daySeed(this.reshuffles), (c) => c.id)];
   }
 
   private buildQuizOptions(card: FlashcardItem, deckCards: FlashcardItem[], allCards: FlashcardItem[]): { text: string; isCorrect: boolean }[] {
@@ -308,7 +338,7 @@ export class FocusLabView {
     const pool = this.getPromptsForDifficulty(diff);
     const prompt = pool[this.promptIdx % pool.length];
     const drill = DICTION_DRILLS[this.drillIdx % DICTION_DRILLS.length];
-    const totalFillers = Object.values(this.fillerCounts).reduce((a, b) => a + b, 0);
+    const totalFillers = this.fillerTotal();
     const wordsCount = this.transcriptText.trim() ? this.transcriptText.trim().split(/\s+/).length : 0;
     const wpm = this.speakingElapsed >= 5 ? Math.round((wordsCount / this.speakingElapsed) * 60) : 0;
     const history = lifeStore.get().progress.focuslab.oratoryHistory;
@@ -349,7 +379,7 @@ export class FocusLabView {
               ${FILLER_PATTERNS.map(
                 (f) => `
                 <button type="button" class="al-seg-btn" data-filler-tap="${f.key}">
-                  +1 ${f.label} (${this.fillerCounts[f.key] ?? 0})
+                  +1 ${f.label} (${this.fillerCount(f.key)})
                 </button>`
               ).join('')}
             </div>
@@ -428,7 +458,7 @@ export class FocusLabView {
                             <span class="al-mastery-badge ${h.rubricScore < 3 ? 'is-warn' : ''}">Rúbrica: ${h.rubricScore}/5</span>
                             <span class="al-mastery-badge ${h.fillers > 3 ? 'is-warn' : ''}">Muletillas: ${h.fillers}</span>
                           </div>
-                          <small class="al-muted">${h.durationSec}s · ${new Date(h.at).toLocaleDateString('es-ES')}</small>
+                          <small class="al-muted">${h.durationSec}s · ${new Date(h.at).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })}</small>
                         </div>`
                       )
                       .join('')}
@@ -551,7 +581,7 @@ export class FocusLabView {
     const pr = profile.progress.focuslab;
     const recallMode: RecallMode = pr.recallMode || 'repaso';
     const allCards = this.getAllCards();
-    const decks = Array.from(new Set(allCards.map((c) => c.deck)));
+    const decks = Array.from(new Set(allCards.map((c) => c.deck))).sort((a, b) => a.localeCompare(b, 'es'));
 
     const filtered = prefs.recallDeck === 'all' ? allCards : allCards.filter((c) => c.deck === prefs.recallDeck);
     const now = Date.now();
@@ -567,7 +597,12 @@ export class FocusLabView {
 
     const allCaughtUp = dueCards.length === 0 && filtered.length > 0;
     const activePool = dueCards.length > 0 ? dueCards : filtered;
-    const card = activePool[this.recallIdx % Math.max(1, activePool.length)];
+    const held = this.holding ? allCards.find((c) => c.id === this.shown?.id) : undefined;
+    const at = this.recallIdx % Math.max(1, activePool.length);
+    const card = held ?? activePool[at];
+    if (!held) {
+      this.shown = card ? { id: card.id, pos: at + 1, total: activePool.length, fromDue: dueCards.length > 0 } : null;
+    }
     const prog = card ? profile.flashcardProgress[card.id] : undefined;
 
     // Hydrate saved draft for current card
@@ -603,6 +638,7 @@ export class FocusLabView {
               <button type="button" class="al-seg-btn ${recallMode === 'feynman' ? 'is-active' : ''}" data-recall-mode="feynman">Modo Feynman</button>
               <button type="button" class="al-seg-btn ${recallMode === 'quiz' ? 'is-active' : ''}" data-recall-mode="quiz">Modo Quiz</button>
             </div>
+            <button type="button" class="al-btn" id="fl-shuffle">Barajar</button>
             <button type="button" class="al-btn al-btn-primary" id="fl-add-card-toggle">${Icons.plus(15)}<span>Nueva tarjeta</span></button>
           </div>
         </div>
@@ -620,9 +656,9 @@ export class FocusLabView {
             ? `
           <form id="fl-add-card-form" class="al-vault-form-stack" style="margin:12px 0; padding:12px; border:1px solid var(--border-subtle); border-radius:12px;">
             <div class="al-form-grid-3">
-              <label><span>Curso o mazo</span><input type="text" id="fl-fc-deck" value="${esc(prefs.recallDeck === 'all' ? 'Sistemas Distribuidos' : prefs.recallDeck)}" required /></label>
-              <label><span>Pregunta / Concepto</span><input type="text" id="fl-fc-front" placeholder="Ej. ¿Qué garantiza la propiedad de idempotencia?" required /></label>
-              <label><span>Respuesta clave</span><input type="text" id="fl-fc-back" placeholder="Ejecutar N veces produce el mismo efecto que 1 vez." required /></label>
+              <label><span>Curso o mazo</span><input type="text" id="fl-fc-deck" placeholder="Ej.: Sistemas Distribuidos" value="${esc(prefs.recallDeck === 'all' ? 'Sistemas Distribuidos' : prefs.recallDeck)}" required /></label>
+              <label><span>Pregunta / Concepto</span><input type="text" id="fl-fc-front" placeholder="Ej.: ¿Qué garantiza la propiedad de idempotencia?" required /></label>
+              <label><span>Respuesta clave</span><input type="text" id="fl-fc-back" placeholder="Ej.: Ejecutar N veces produce el mismo efecto que 1 vez." required /></label>
             </div>
             <div class="al-tool-group">
               <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar tarjeta</span></button>
@@ -648,7 +684,7 @@ export class FocusLabView {
         </div>
 
         ${
-          allCaughtUp && !this.extraPractice
+          allCaughtUp && !this.extraPractice && !held
             ? `
           <div class="al-study-card is-done" style="padding:18px; margin-top:10px;">
             <div class="al-card-head">
@@ -666,7 +702,7 @@ export class FocusLabView {
             : card
               ? `
           ${
-            allCaughtUp
+            allCaughtUp && this.extraPractice
               ? `<div class="al-step-bar" style="margin-bottom:10px;">
                   <span class="al-mastery-badge">${Icons.check(12)} Mazo al día hoy · Práctica extra</span>
                 </div>`
@@ -688,7 +724,7 @@ export class FocusLabView {
                 ? `
               <label style="display:block; margin:10px 0;">
                 <span class="al-muted" style="font-size:0.8rem;">Tu evocación antes de ver la respuesta (se auto-guarda por tarjeta):</span>
-                <textarea id="fl-recall-draft" class="al-inline-note" style="margin-top:4px;" placeholder="Escribe brevemente lo que recuerdas...">${esc(this.recallDraft)}</textarea>
+                <textarea id="fl-recall-draft" class="al-inline-note" style="margin-top:4px;" placeholder="Ej.: Repetir la operación no cambia el resultado.">${esc(this.recallDraft)}</textarea>
               </label>
 
               ${
@@ -717,7 +753,7 @@ export class FocusLabView {
                   ? `
               <label style="display:block; margin:10px 0;">
                 <span class="al-muted" style="font-size:0.82rem;"><strong>Modo Feynman:</strong> Explícalo con tus palabras en 2–4 líneas sin jerga ni copiar la tarjeta:</span>
-                <textarea id="fl-feynman-draft" class="al-inline-note" style="margin-top:6px;min-height:90px" placeholder="Imagina que se lo explicas a alguien de 14 años usando un ejemplo real...">${esc(this.feynmanDraft)}</textarea>
+                <textarea id="fl-feynman-draft" class="al-inline-note" style="margin-top:6px;min-height:90px" placeholder="Ej.: Es como el botón del ascensor: pulsarlo diez veces pide el mismo piso.">${esc(this.feynmanDraft)}</textarea>
               </label>
               <div class="al-study-card ${feynmanEval?.conciseOk && feynmanEval?.originalOk ? 'is-done' : ''}" id="fl-feynman-live">
                 <div class="al-didactic-prog-head">
@@ -743,16 +779,15 @@ export class FocusLabView {
                   .map((opt, idx) => {
                     const answered = this.quizSelectedIdx !== null;
                     const chosen = this.quizSelectedIdx === idx;
-                    let cls = 'al-btn';
+                    let cls = 'al-quiz-opt';
                     if (answered) {
-                      if (opt.isCorrect) cls = 'al-btn al-btn-primary';
-                      else if (chosen) cls = 'al-btn al-btn-danger';
+                      if (opt.isCorrect) cls += ' is-correct';
+                      else if (chosen) cls += ' is-wrong';
                     }
                     return `
                       <button
                         type="button"
                         class="${cls}"
-                        style="text-align:left; white-space:normal; height:auto; padding:10px 12px; justify-content:flex-start;"
                         data-quiz-opt="${idx}"
                         data-quiz-ok="${opt.isCorrect ? '1' : '0'}"
                         ${answered ? 'disabled' : ''}
@@ -766,11 +801,11 @@ export class FocusLabView {
                 this.quizSelectedIdx !== null
                   ? `
                 <div class="al-fl-recall-back" style="margin-top:12px;">
-                  <strong>${quizOptions[this.quizSelectedIdx]?.isCorrect ? 'Correcto. Repaso registrado como Bien (+2 días).' : 'Respuesta incorrecta. Programada para repasar en 10 min.'}</strong>
+                  <strong>${quizOptions[this.quizSelectedIdx]?.isCorrect ? 'Correcto.' : 'Respuesta incorrecta.'} Próximo repaso en ${formatSm2IntervalEs(prog?.intervalDays ?? 0)}.</strong>
                   <p>${esc(card.back)}</p>
                 </div>
                 <div class="al-tool-group" style="margin-top:10px;">
-                  <button type="button" class="al-btn al-btn-primary" id="fl-quiz-next">Siguiente pregunta</button>
+                  <button type="button" class="al-btn al-btn-primary" id="fl-quiz-next">Siguiente → (${this.shown!.pos}/${this.shown!.total})</button>
                 </div>
               `
                   : `
@@ -879,6 +914,11 @@ export class FocusLabView {
     container.querySelectorAll<HTMLButtonElement>('[data-fltab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (prefs.tab === 'oratory') this.stopSpeaking();
+        if (prefs.tab === 'schulte' && this.schulteInterval) {
+          this.initSchulteBoard(this.schulteBoardSize, this.schulteBoardMode);
+        }
+        this.saveDraft.flush();
+        this.holding = false;
         lifeStore.updateModulePrefs('focuslab', {
           tab: btn.dataset.fltab as 'oratory' | 'schulte' | 'recall',
         });
@@ -901,7 +941,7 @@ export class FocusLabView {
     const prompt = pool[this.promptIdx % pool.length];
 
     const recordCurrentOratory = (reason: string) => {
-      const totalFillers = Object.values(this.fillerCounts).reduce((a, b) => a + b, 0);
+      const totalFillers = this.fillerTotal();
       lifeStore.recordOratoryHistory({
         promptId: prompt.id,
         title: prompt.title,
@@ -920,7 +960,7 @@ export class FocusLabView {
       this.speakingRemaining = nextP.durationSec;
       this.speakingElapsed = 0;
       this.transcriptText = '';
-      this.fillerCounts = { eh: 0, este: 0, osea: 0, tipo: 0, bueno: 0 };
+      this.resetFillers();
       this.rubricChecked.clear();
       this.lastOratorySavedNote = '';
       this.render(container);
@@ -939,7 +979,7 @@ export class FocusLabView {
       this.transcriptText = '';
       this.micStatus = '';
       this.lastOratorySavedNote = '';
-      this.fillerCounts = { eh: 0, este: 0, osea: 0, tipo: 0, bueno: 0 };
+      this.resetFillers();
       this.rubricChecked.clear();
       this.render(container);
     });
@@ -1012,6 +1052,7 @@ export class FocusLabView {
           rec.lang = 'es-PE';
           rec.continuous = true;
           rec.interimResults = true;
+          const previous = { ...this.voiceFillers };
           rec.onresult = (ev) => {
             let full = '';
             for (let i = 0; i < ev.results.length; i++) {
@@ -1020,7 +1061,7 @@ export class FocusLabView {
             this.transcriptText = full.trim();
             for (const f of FILLER_PATTERNS) {
               const matches = this.transcriptText.match(f.regex);
-              if (matches) this.fillerCounts[f.key] = matches.length;
+              if (matches) this.voiceFillers[f.key] = (previous[f.key] ?? 0) + matches.length;
             }
           };
           rec.onerror = () => {
@@ -1127,18 +1168,40 @@ export class FocusLabView {
     const prefs = profile.modulePrefs.focuslab;
     const allCards = this.getAllCards();
     const filtered = prefs.recallDeck === 'all' ? allCards : allCards.filter((c) => c.deck === prefs.recallDeck);
-    const now = Date.now();
-    const dueCards = filtered.filter((c) => {
-      const prog = profile.flashcardProgress[c.id];
-      return !prog || prog.nextReviewAt <= now;
+    const card = filtered.find((c) => c.id === this.shown?.id);
+
+    // Una tarjeta vencida ya repasada sale de la cola: la siguiente ocupa su posición.
+    const advance = (reviewed: boolean) => {
+      if (!reviewed || !this.shown?.fromDue) this.recallIdx += 1;
+      this.holding = false;
+      this.recallRevealed = false;
+      this.recallDraft = '';
+      this.recallDraftCardId = '';
+      this.quizSelectedIdx = null;
+    };
+    const restart = () => {
+      this.saveDraft.flush();
+      this.recallIdx = 0;
+      this.holding = false;
+      this.recallRevealed = false;
+      this.recallDraft = '';
+      this.recallDraftCardId = '';
+      this.quizSelectedIdx = null;
+      this.extraPractice = false;
+    };
+
+    container.querySelector('#fl-shuffle')?.addEventListener('click', () => {
+      this.reshuffles += 1;
+      restart();
+      this.render(container);
     });
-    const activePool = dueCards.length > 0 ? dueCards : filtered;
-    const card = activePool[this.recallIdx % Math.max(1, activePool.length)];
 
     container.querySelectorAll<HTMLButtonElement>('[data-recall-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.recallMode as RecallMode;
         lifeStore.updateProgress('focuslab', { recallMode: nextMode });
+        this.saveDraft.flush();
+        this.holding = false;
         this.recallRevealed = false;
         this.quizSelectedIdx = null;
         this.render(container);
@@ -1168,23 +1231,13 @@ export class FocusLabView {
       if (!front || !back) return;
       lifeStore.addCustomFlashcard(deck, front, back);
       this.addCardOpen = false;
-      this.recallIdx = 0;
-      this.recallRevealed = false;
-      this.recallDraft = '';
-      this.recallDraftCardId = '';
-      this.quizSelectedIdx = null;
-      this.extraPractice = false;
+      restart();
       this.render(container);
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-deck]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.recallIdx = 0;
-        this.recallRevealed = false;
-        this.recallDraft = '';
-        this.recallDraftCardId = '';
-        this.quizSelectedIdx = null;
-        this.extraPractice = false;
+        restart();
         lifeStore.updateModulePrefs('focuslab', { recallDeck: btn.dataset.deck! });
         this.render(container);
       });
@@ -1193,9 +1246,7 @@ export class FocusLabView {
     container.querySelector('#fl-recall-draft')?.addEventListener('input', (e) => {
       const val = (e.target as HTMLTextAreaElement).value;
       this.recallDraft = val;
-      if (card) {
-        lifeStore.saveRecallDraft(card.id, val);
-      }
+      if (card) this.saveDraft(card.id, val);
     });
 
     container.querySelector('#fl-feynman-draft')?.addEventListener('input', (e) => {
@@ -1215,6 +1266,7 @@ export class FocusLabView {
       if (!card) return;
       lifeStore.saveFeynmanNote(card.id, this.feynmanDraft);
       lifeStore.reviewFlashcard(card.id, 'good');
+      this.holding = true;
       this.feynmanSavedBanner = 'Explicación Feynman guardada y repaso SM-2 registrado como Bien.';
       this.render(container);
     });
@@ -1225,33 +1277,27 @@ export class FocusLabView {
     });
 
     container.querySelector('#fl-skip-card')?.addEventListener('click', () => {
-      this.recallIdx += 1;
-      this.recallRevealed = false;
-      this.recallDraft = '';
-      this.recallDraftCardId = '';
-      this.quizSelectedIdx = null;
+      this.saveDraft.flush();
+      advance(this.holding);
       this.render(container);
     });
 
-    container.querySelector('#fl-del-card')?.addEventListener('click', (e) => {
+    container.querySelector('#fl-del-card')?.addEventListener('click', async (e) => {
       const id = (e.currentTarget as HTMLButtonElement).dataset.cardId!;
+      if (!(await confirmDanger('Eliminar tarjeta', 'Se perderán la tarjeta y su historial de repaso.'))) return;
+      this.saveDraft.cancel();
       lifeStore.removeCustomFlashcard(id);
-      this.recallRevealed = false;
-      this.recallDraft = '';
-      this.recallDraftCardId = '';
-      this.quizSelectedIdx = null;
+      restart();
       this.render(container);
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-rate]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (!card) return;
+        this.saveDraft.cancel();
         lifeStore.saveRecallDraft(card.id, '');
         lifeStore.reviewFlashcard(card.id, btn.dataset.rate as Sm2Rating);
-        this.recallIdx += 1;
-        this.recallRevealed = false;
-        this.recallDraft = '';
-        this.recallDraftCardId = '';
+        advance(true);
         this.render(container);
       });
     });
@@ -1262,17 +1308,17 @@ export class FocusLabView {
         const idx = Number(btn.dataset.quizOpt);
         const isCorrect = btn.dataset.quizOk === '1';
         this.quizSelectedIdx = idx;
+        this.holding = true;
         this.quizTotalCount += 1;
         if (isCorrect) this.quizCorrectCount += 1;
         lifeStore.reviewFlashcard(card.id, isCorrect ? 'good' : 'again');
         this.render(container);
+        announce(isCorrect ? 'Respuesta correcta' : 'Respuesta incorrecta');
       });
     });
 
     container.querySelector('#fl-quiz-next')?.addEventListener('click', () => {
-      this.recallIdx += 1;
-      this.quizSelectedIdx = null;
-      this.recallDraftCardId = '';
+      advance(true);
       this.render(container);
     });
   }

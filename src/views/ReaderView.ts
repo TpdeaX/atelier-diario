@@ -13,6 +13,7 @@ import {
 import { listNotebooks, saveNotebook, savePdfBytes } from '../services/NotebookStore';
 import {
   fetchRandomWikiSummary,
+  fetchWikiSummary,
   fetchWikisourceFullText,
   fetchWikisourcePage,
   lookupWiktionary,
@@ -23,10 +24,13 @@ import {
   WikisourceSearchItem,
 } from '../services/OnlineApi';
 import { buildBookPdf } from '../services/PdfTools';
+import { sanitizeHttpUrl } from '../services/UmbralBridge';
 import { lifeStore } from '../state/LifeStore';
 import { BoardTextElement, DifficultyLevel, NotebookDoc } from '../types';
 import { askDialog, showToast } from '../ui/CustomControls';
+import { debounce } from '../ui/debounce';
 import { bindDidacticBar, renderDidacticBar } from '../ui/DidacticBar';
+import { bindPagination, paginate } from '../ui/Pagination';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 import { SpeedReadingPanel } from './SpeedReadingPanel';
 
@@ -129,6 +133,12 @@ interface QuizItem {
   score: number;
 }
 
+/** Portada de obra (como «Rimas»): sin texto propio que leer todavía. */
+function isIndexPage(article: WikisourceArticle): boolean {
+  const words = article.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
+  return words === 0 || (article.subpages.length >= 3 && words < 80);
+}
+
 export interface ReaderRenderOpts {
   onOpenStudio?: () => void;
 }
@@ -157,8 +167,42 @@ export class ReaderView {
   private quizStatus = '';
   private wordPop: HTMLElement | null = null;
   private popSeq = 0;
+  private loadSeq = 0;
+  private activeSource: 'wikisource' | 'wikipedia' = 'wikisource';
+  private bookmarkPage = 1;
+  private scrollRoot: HTMLElement | null = null;
+  private saveScrollLater = debounce(() => this.saveScrollProgress(), 350);
+  private handleScroll = () => this.saveScrollLater();
+
+  public isBusy(): boolean {
+    return this.rsvpPlaying || this.pdfBusy || this.speedPanel.isRunning();
+  }
+
+  /** En lectura completa el avance es lo que ya pasó por pantalla; nunca retrocede. */
+  private saveScrollProgress(): void {
+    const body = this.scrollRoot?.querySelector('.al-article-body');
+    const art = this.activeArticle;
+    if (!body?.isConnected || !art) return;
+    const rect = body.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const pct = Math.min(100, Math.round(((window.innerHeight - rect.top) / rect.height) * 100));
+    if (pct > (lifeStore.get().progress.reader.scrollByTitle[art.title] ?? 0)) {
+      lifeStore.saveReaderScroll(art.title, pct);
+      const label = this.scrollRoot?.querySelector('#al-saved-pct');
+      if (label) label.textContent = String(pct);
+    }
+  }
+
+  private stopScrollTracking(): void {
+    this.saveScrollLater.flush();
+    document.removeEventListener('scroll', this.handleScroll, true);
+    this.scrollRoot = null;
+  }
 
   public unmount(): void {
+    this.loadSeq += 1;
+    if (!this.activeArticle) this.autoLoadedLast = false;
+    this.stopScrollTracking();
     this.stopRsvp();
     this.speedPanel.stopAllTimers();
     this.wordPop?.remove();
@@ -211,11 +255,11 @@ export class ReaderView {
       Math.round((prog.readArticles.length / Math.max(12, CLASSIC_WIKISOURCE_SUGGESTIONS.length * 0.5)) * 100)
     );
 
-    const bookmarksHtml = profile.bookmarks
-      .slice(0, 8)
+    const bookmarkPage = paginate('reader-bm', profile.bookmarks, this.bookmarkPage, 8);
+    const bookmarksHtml = bookmarkPage.items
       .map((b) => {
         const pct = prog.scrollByTitle[b.title];
-        return `<button type="button" class="al-chip-btn" data-open-ws="${b.title.replace(/"/g, '&quot;')}">${Icons.bookmark(13)}<span>${b.title}${typeof pct === 'number' ? ` (${pct}%)` : ''}</span></button>`;
+        return `<button type="button" class="al-chip-btn" data-bookmark="${esc(b.title)}">${Icons.bookmark(13)}<span>${esc(b.title)}${typeof pct === 'number' ? ` (${pct}%)` : ''}</span></button>`;
       })
       .join('');
 
@@ -256,7 +300,7 @@ export class ReaderView {
             <button type="button" class="al-seg-btn ${prefs.sourceTab === 'openlibrary' ? 'is-active' : ''}" data-src="openlibrary">Open Library (Catálogo)</button>
           </div>
           <form class="al-search-form" id="al-reader-search-form">
-            <input type="search" id="al-reader-query" placeholder="Buscar libro, autor o tema en español..." />
+            <input type="search" id="al-reader-query" placeholder="Ej.: Rimas de Bécquer" aria-label="Buscar libro, autor o tema en español" />
             <button type="submit" class="al-btn al-btn-primary">${Icons.search(16)}<span>Buscar</span></button>
           </form>
         </div>
@@ -298,7 +342,7 @@ export class ReaderView {
 
             ${
               bookmarksHtml
-                ? `<div class="al-panel"><h2>Tus marcadores (${profile.bookmarks.length})</h2><div class="al-chip-wrap">${bookmarksHtml}</div></div>`
+                ? `<div class="al-panel"><h2>Tus marcadores (${profile.bookmarks.length})</h2><div class="al-chip-wrap">${bookmarksHtml}</div>${bookmarkPage.nav}</div>`
                 : ''
             }
 
@@ -328,6 +372,16 @@ export class ReaderView {
     bindDidacticBar(container, 'reader', () => this.render(container, opts));
     bindTutorialBanners(container);
     this.renderResultsStrip(container, opts);
+    bindPagination(container, 'reader-bm', (page) => {
+      this.bookmarkPage = page;
+      this.render(container, opts);
+    });
+
+    this.stopScrollTracking();
+    if (prog.mode === 'lectura' && this.activeArticle && !isIndexPage(this.activeArticle)) {
+      this.scrollRoot = container;
+      document.addEventListener('scroll', this.handleScroll, { capture: true, passive: true });
+    }
   }
 
   private renderDictHtml(): string {
@@ -363,7 +417,7 @@ export class ReaderView {
       return `
         <div class="al-empty-reader">
           <h2>Tu sala de lectura</h2>
-          <p>${this.statusText}</p>
+          <p>${esc(this.statusText)}</p>
         </div>
       `;
     }
@@ -388,7 +442,7 @@ export class ReaderView {
         <div class="al-chip-wrap">
           ${this.activeArticle.subpages
             .slice(0, 24)
-            .map((sp) => `<button type="button" class="al-chip-btn" data-open-ws="${sp.replace(/"/g, '&quot;')}">${sp.split('/').pop()}</button>`)
+            .map((sp) => `<button type="button" class="al-chip-btn" data-open-ws="${esc(sp)}">${esc(sp.split('/').pop() ?? sp)}</button>`)
             .join('')}
         </div>
       </div>`
@@ -396,13 +450,13 @@ export class ReaderView {
 
     let bodyHtml = '';
     this.syncRsvpWords();
-    if (totalParas === 0) {
+    if (isIndexPage(this.activeArticle)) {
       const firstSub = this.activeArticle.subpages[0];
       bodyHtml = `
         <p class="al-muted">Esta portada es un índice de obra. Elige uno de los capítulos arriba para comenzar a leer.</p>
         ${
           firstSub
-            ? `<button type="button" class="al-btn al-btn-primary" data-open-ws="${firstSub.replace(/"/g, '&quot;')}">Abrir primer capítulo: ${firstSub.split('/').pop()}</button>`
+            ? `<button type="button" class="al-btn al-btn-primary" data-open-ws="${esc(firstSub)}">Abrir primer capítulo: ${esc(firstSub.split('/').pop() ?? firstSub)}</button>`
             : ''
         }
       `;
@@ -483,12 +537,12 @@ export class ReaderView {
         <div class="al-study-card" style="margin-top:16px">
           <h3>Cierre de Comprensión Activa (${diff === 'basico' ? 'Básico' : diff === 'intermedio' ? 'Intermedio' : 'Avanzado'})</h3>
           <ul class="al-muted" style="margin:0;padding-left:18px">
-            ${prompts.map((pr) => `<li>${pr}</li>`).join('')}
+            ${prompts.map((pr) => `<li>${esc(pr)}</li>`).join('')}
           </ul>
           <label for="al-reader-main-idea" style="font-size:0.85rem;font-weight:600">1. Idea principal (en 2-3 líneas con tus propias palabras):</label>
-          <textarea id="al-reader-main-idea" class="al-inline-note" placeholder="¿Qué sostiene el autor o cuál es el núcleo del texto?">${closure.mainIdea.replace(/</g, '&lt;')}</textarea>
+          <textarea id="al-reader-main-idea" class="al-inline-note" placeholder="Ej.: El autor sostiene que la memoria se entrena recordando, no releyendo.">${esc(closure.mainIdea)}</textarea>
           <label for="al-reader-apply" style="font-size:0.85rem;font-weight:600">2. Cómo lo aplico (en mi estudio, trabajo o criterio diario):</label>
-          <textarea id="al-reader-apply" class="al-inline-note" placeholder="Una decisión, ejemplo o hábito donde aplicarás esta lectura...">${closure.howToApply.replace(/</g, '&lt;')}</textarea>
+          <textarea id="al-reader-apply" class="al-inline-note" placeholder="Ej.: Mañana cerraré el apunte y lo explicaré de memoria.">${esc(closure.howToApply)}</textarea>
           <div class="al-tool-group">
             <button type="button" class="al-btn al-btn-primary" id="al-save-reader-note">${Icons.check(15)}<span>Guardar cierre y completar</span></button>
             <button type="button" class="al-btn" id="al-export-closure-notebook">${Icons.tablet(15)}<span>Exportar página a Cuaderno</span></button>
@@ -501,8 +555,8 @@ export class ReaderView {
     return `
       <div class="al-article-top">
         <div>
-          <h2>${this.activeArticle.title}</h2>
-          <span class="al-muted">${totalWords} palabras · Avance guardado: ${savedPct}% ${isCompleted ? '· Completado' : ''}</span>
+          <h2>${esc(this.activeArticle.title)}</h2>
+          <span class="al-muted">${totalWords} palabras · Avance guardado: <span id="al-saved-pct">${savedPct}</span>% ${isCompleted ? '· Completado' : ''}${typeof prog.quizScores[this.activeArticle.title] === 'number' ? ` · Comprensión: ${prog.quizScores[this.activeArticle.title]}%` : ''}</span>
         </div>
         <div class="al-tool-group">
           ${
@@ -635,7 +689,12 @@ export class ReaderView {
 
   private finishQuizItem(it: QuizItem): void {
     it.checked = true;
-    if (this.quiz) markSeen(this.quiz.title, it.q.id);
+    if (!this.quiz) return;
+    markSeen(this.quiz.title, it.q.id);
+    const { items, title } = this.quiz;
+    if (items.every((i) => i.checked)) {
+      lifeStore.recordReaderQuiz(title, (items.filter((i) => i.correct).length / items.length) * 100);
+    }
   }
 
   private loadQuizFromAi(container: HTMLElement, raw: string): void {
@@ -760,7 +819,12 @@ export class ReaderView {
     pop.innerHTML = `<p class="al-muted">Consultando «${esc(word)}»...</p>`;
     if (fallback) {
       pop.classList.add('is-open');
-      document.addEventListener('pointerdown', () => pop.classList.remove('is-open'), { once: true, capture: true });
+      const closeOutside = (ev: Event) => {
+        if (pop.contains(ev.target as Node)) return;
+        pop.classList.remove('is-open');
+        document.removeEventListener('pointerdown', closeOutside, true);
+      };
+      document.addEventListener('pointerdown', closeOutside, true);
     } else if (!pop.matches(':popover-open')) {
       pop.showPopover();
     }
@@ -794,16 +858,17 @@ export class ReaderView {
   }
 
   private async sendToStudio(container: HTMLElement, opts: ReaderRenderOpts | undefined, openAfter: boolean): Promise<void> {
-    if (!this.activeArticle || this.pdfBusy) return;
+    const article = this.activeArticle;
+    if (!article || this.pdfBusy) return;
     this.pdfBusy = true;
     this.render(container, opts);
     try {
-      const full = await fetchWikisourceFullText(this.activeArticle.title, 40);
+      const full = await fetchWikisourceFullText(article.title, 40);
       const sections = full.sections.length
         ? full.sections
-        : [{ heading: this.activeArticle.title, text: this.activeArticle.paragraphs.join('\n\n') }];
+        : [{ heading: article.title, text: article.paragraphs.join('\n\n') }];
       const { bytes, pages } = await buildBookPdf(
-        full.title || this.activeArticle.title,
+        full.title || article.title,
         sections,
         'Wikisource en español · Generado para subrayar en Atelier Diario'
       );
@@ -815,7 +880,7 @@ export class ReaderView {
       }
       const doc: NotebookDoc = {
         id,
-        title: (full.title || this.activeArticle.title).slice(0, 80),
+        title: (full.title || article.title).slice(0, 80),
         kind: 'pdf',
         paper: 'pdf',
         pageCount: pages,
@@ -827,7 +892,7 @@ export class ReaderView {
       lifeStore.updateModulePrefs('studio', { activeId: id, currentPage: 1 });
       void cloudSync.pushNotebook(doc);
       this.pdfBusy = false;
-      if (openAfter) {
+      if (openAfter && container.isConnected) {
         opts?.onOpenStudio?.();
       } else {
         showToast(`«${doc.title}» quedó guardado en Cuaderno/PDF`);
@@ -850,9 +915,9 @@ export class ReaderView {
             .slice(0, 6)
             .map(
               (r) => `
-            <button type="button" class="al-result-item" data-open-ws="${r.title.replace(/"/g, '&quot;')}">
-              <strong>${r.title}</strong>
-              <span>${r.snippet.slice(0, 110)}…</span>
+            <button type="button" class="al-result-item" data-open-ws="${esc(r.title)}">
+              <strong>${esc(r.title)}</strong>
+              <span>${esc(r.snippet.slice(0, 110))}…</span>
             </button>`
             )
             .join('')}
@@ -865,11 +930,11 @@ export class ReaderView {
             .map(
               (b) => `
             <div class="al-result-item is-static">
-              <strong>${b.title}</strong>
-              <span>${b.author}${b.year ? ` (${b.year})` : ''}${b.subject ? ` · ${b.subject}` : ''}</span>
+              <strong>${esc(b.title)}</strong>
+              <span>${esc(b.author)}${b.year ? ` (${Number(b.year)})` : ''}${b.subject ? ` · ${esc(b.subject)}` : ''}</span>
               ${
-                b.readUrl
-                  ? `<a class="al-btn al-btn-primary" href="${b.readUrl}" target="_blank" rel="noopener">Leer gratis</a>`
+                sanitizeHttpUrl(b.readUrl)
+                  ? `<a class="al-btn al-btn-primary" href="${esc(sanitizeHttpUrl(b.readUrl))}" target="_blank" rel="noopener noreferrer">Leer gratis</a>`
                   : ''
               }
             </div>`
@@ -892,12 +957,13 @@ export class ReaderView {
     opts?: ReaderRenderOpts,
     autoEnterChapter = false
   ): Promise<void> {
+    const seq = ++this.loadSeq;
     this.statusText = `Cargando «${title}»...`;
     const paper = container.querySelector<HTMLElement>('#al-book-paper');
-    if (paper) paper.innerHTML = `<p class="al-muted">${this.statusText}</p>`;
+    if (paper) paper.innerHTML = `<p class="al-muted">${esc(this.statusText)}</p>`;
     try {
       let article = await fetchWikisourcePage(title);
-      if (autoEnterChapter && article.paragraphs.length === 0 && article.subpages.length > 0) {
+      if (autoEnterChapter && isIndexPage(article) && article.subpages.length > 0) {
         const siblings = article.subpages;
         const firstChapter = await fetchWikisourcePage(siblings[0]).catch(() => null);
         if (firstChapter && firstChapter.paragraphs.length > 0) {
@@ -907,18 +973,40 @@ export class ReaderView {
           };
         }
       }
+      if (seq !== this.loadSeq) return;
       this.activeArticle = article;
+      this.activeSource = 'wikisource';
       const savedPct = lifeStore.get().progress.reader.scrollByTitle[this.activeArticle.title] ?? 0;
       const diff = lifeStore.getDifficulty('reader');
       const totalChunks = Math.max(1, Math.ceil(this.activeArticle.paragraphs.length / this.chunkSizeFor(diff)));
       this.guidedChunkIdx = Math.min(totalChunks - 1, Math.floor((savedPct / 100) * totalChunks));
       lifeStore.updateModulePrefs('reader', { sourceTab: 'wikisource', lastArticleTitle: this.activeArticle.title });
-      lifeStore.markHabit('read');
+      if (!isIndexPage(article)) lifeStore.markHabit('read');
       this.render(container, opts);
     } catch {
+      if (seq !== this.loadSeq) return;
       this.statusText = 'No se pudo cargar ese texto. Verifica tu conexión e intenta de nuevo.';
-      if (paper) paper.innerHTML = `<p class="al-muted">${this.statusText}</p>`;
+      if (paper) paper.innerHTML = `<p class="al-muted">${esc(this.statusText)}</p>`;
     }
+  }
+
+  private async openWikipedia(title: string | null, container: HTMLElement, opts?: ReaderRenderOpts): Promise<void> {
+    const seq = ++this.loadSeq;
+    this.statusText = title ? `Cargando «${title}»...` : 'Obteniendo artículo aleatorio de Wikipedia...';
+    this.activeArticle = null;
+    this.render(container, opts);
+    try {
+      const sum = await (title ? fetchWikiSummary(title) : fetchRandomWikiSummary());
+      if (seq !== this.loadSeq) return;
+      this.activeArticle = { title: sum.title, paragraphs: [sum.extract], subpages: [] };
+      this.activeSource = 'wikipedia';
+      this.guidedChunkIdx = 0;
+      lifeStore.markHabit('read');
+    } catch {
+      if (seq !== this.loadSeq) return;
+      this.statusText = 'No se pudo consultar Wikipedia ahora.';
+    }
+    this.render(container, opts);
   }
 
   private async runDictLookup(word: string, container: HTMLElement): Promise<void> {
@@ -955,6 +1043,10 @@ export class ReaderView {
       this.render(container, opts);
     });
     container.querySelector('#al-mark-read')?.addEventListener('click', () => {
+      if (this.activeArticle && isIndexPage(this.activeArticle)) {
+        showToast('Abre un capítulo antes de marcar la lectura.');
+        return;
+      }
       if (this.activeArticle) {
         const words = this.activeArticle.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
         lifeStore.recordReaderArticle(this.activeArticle.title, words);
@@ -1076,6 +1168,10 @@ export class ReaderView {
 
     container.querySelector('#al-complete-article')?.addEventListener('click', () => {
       if (!this.activeArticle) return;
+      if (isIndexPage(this.activeArticle)) {
+        showToast('Abre un capítulo antes de marcar la lectura.');
+        return;
+      }
       const words = this.activeArticle.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
       lifeStore.saveReaderScroll(this.activeArticle.title, 100);
       lifeStore.recordReaderArticle(this.activeArticle.title, words);
@@ -1104,7 +1200,8 @@ export class ReaderView {
         this.render(container, opts);
         return;
       }
-      lifeStore.saveReaderActiveClosure(this.activeArticle.title, mainIdea, howToApply);
+      const articleTitle = this.activeArticle.title;
+      lifeStore.saveReaderActiveClosure(articleTitle, mainIdea, howToApply);
       try {
         const docs = await listNotebooks();
         let target = docs.find((d) => d.kind === 'notebook' && d.title === 'Síntesis de Lectura');
@@ -1115,7 +1212,7 @@ export class ReaderView {
             type: 'text',
             x: 60,
             y: 90,
-            text: `Lectura: ${this.activeArticle.title}`,
+            text: `Lectura: ${articleTitle}`,
             color: '#166534',
             fontSize: 24,
           },
@@ -1171,24 +1268,9 @@ export class ReaderView {
       btn.addEventListener('click', async () => {
         const nextTab = btn.dataset.src as 'wikisource' | 'wikipedia' | 'openlibrary';
         lifeStore.updateModulePrefs('reader', { sourceTab: nextTab });
-        if (nextTab === 'wikipedia') {
-          this.statusText = 'Obteniendo artículo aleatorio de Wikipedia...';
-          this.activeArticle = null;
-          this.render(container, opts);
-          try {
-            const sum = await fetchRandomWikiSummary();
-            this.activeArticle = {
-              title: sum.title,
-              paragraphs: [sum.extract],
-              subpages: [],
-            };
-            this.guidedChunkIdx = 0;
-            lifeStore.markHabit('read');
-          } catch {
-            this.statusText = 'No se pudo consultar Wikipedia ahora.';
-          }
-        }
-        this.render(container, opts);
+        this.loadSeq += 1;
+        if (nextTab === 'wikipedia') await this.openWikipedia(null, container, opts);
+        else this.render(container, opts);
       });
     });
 
@@ -1198,11 +1280,16 @@ export class ReaderView {
       const q = input.value.trim();
       if (!q) return;
       const tab = lifeStore.get().modulePrefs.reader.sourceTab;
+      const seq = ++this.loadSeq;
       if (tab === 'openlibrary') {
-        this.openLibResults = await searchOpenLibrary(q).catch(() => []);
+        const found = await searchOpenLibrary(q).catch(() => []);
+        if (seq !== this.loadSeq) return;
+        this.openLibResults = found;
       } else {
         lifeStore.updateModulePrefs('reader', { sourceTab: 'wikisource' });
-        this.searchResults = await searchWikisource(q).catch(() => []);
+        const found = await searchWikisource(q).catch(() => []);
+        if (seq !== this.loadSeq) return;
+        this.searchResults = found;
       }
       this.render(container, opts);
     });
@@ -1210,7 +1297,10 @@ export class ReaderView {
     container.querySelectorAll<HTMLButtonElement>('[data-suggest]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         lifeStore.updateModulePrefs('reader', { sourceTab: 'wikisource' });
-        this.searchResults = await searchWikisource(btn.dataset.suggest!).catch(() => []);
+        const seq = ++this.loadSeq;
+        const found = await searchWikisource(btn.dataset.suggest!).catch(() => []);
+        if (seq !== this.loadSeq) return;
+        this.searchResults = found;
         if (this.searchResults.length > 0) {
           await this.openWikisource(this.searchResults[0].title, container, opts, true);
         } else {
@@ -1223,11 +1313,22 @@ export class ReaderView {
       btn.addEventListener('click', () => void this.openWikisource(btn.dataset.openWs!, container, opts));
     });
 
+    container.querySelectorAll<HTMLButtonElement>('[data-bookmark]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const title = btn.dataset.bookmark!;
+        if (lifeStore.get().bookmarks.find((b) => b.title === title)?.source === 'wikipedia') {
+          lifeStore.updateModulePrefs('reader', { sourceTab: 'wikipedia' });
+          void this.openWikipedia(title, container, opts);
+        } else {
+          void this.openWikisource(title, container, opts);
+        }
+      });
+    });
+
     container.querySelector('#al-save-bookmark')?.addEventListener('click', () => {
       if (!this.activeArticle) return;
-      const tab = lifeStore.get().modulePrefs.reader.sourceTab;
       lifeStore.saveBookmark({
-        source: tab === 'wikipedia' ? 'wikipedia' : 'wikisource',
+        source: this.activeSource,
         title: this.activeArticle.title,
         excerpt: this.activeArticle.paragraphs[0]?.slice(0, 120) ?? '',
       });

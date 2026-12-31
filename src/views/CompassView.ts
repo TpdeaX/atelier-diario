@@ -7,9 +7,9 @@ import {
   WHEEL_OF_LIFE_AREAS,
 } from '../data/CompassBank';
 import { Icons } from '../icons';
-import { lifeStore } from '../state/LifeStore';
+import { lifeStore, localDayDiff } from '../state/LifeStore';
 import type { DifficultyLevel, ModuleId } from '../types';
-import { bindCustomControls, renderCustomDate, renderCustomSelect } from '../ui/CustomControls';
+import { announce, bindCustomControls, confirmDanger, formatIsoToEs, renderCustomDate, renderCustomSelect, showToast } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
 
@@ -77,6 +77,7 @@ export class CompassView {
   private container: HTMLElement | null = null;
   private onNavigate?: (next: ModuleId, options?: { sos?: boolean }) => void;
   private selectedDay = todayStamp();
+  private today = this.selectedDay;
   private statusMsg = '';
   private showNewOkrForm = false;
   private showNewAntiForm = false;
@@ -91,6 +92,10 @@ export class CompassView {
   public unmount(): void {
     this.stopUrgeTimer();
     this.container = null;
+  }
+
+  public isBusy(): boolean {
+    return this.urgeRunning;
   }
 
   private stopUrgeTimer(): void {
@@ -160,6 +165,12 @@ export class CompassView {
   ): void {
     this.container = container;
     if (onNavigate) this.onNavigate = onNavigate;
+    // Pasada la medianoche con la pestaña abierta, «hoy» avanza si no se estaba mirando otro día (LIF-40).
+    const now = todayStamp();
+    if (now !== this.today) {
+      if (this.selectedDay === this.today) this.selectedDay = now;
+      this.today = now;
+    }
     const prog = lifeStore.get().progress.compass;
     const diff = lifeStore.getDifficulty('compass');
     const summary = lifeStore.getOverallMasterySummary();
@@ -231,7 +242,9 @@ export class CompassView {
       gratitude: '',
       updatedAt: 0,
     };
-    const stoicIdx = Math.floor(Date.now() / (1000 * 60 * 60 * 24)) % DAILY_STOIC_PROMPTS.length;
+    // Día local, no UTC: la frase cambia a medianoche y no a las 19:00 (LIF-09).
+    const localDay = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+    const stoicIdx = localDay % DAILY_STOIC_PROMPTS.length;
     const stoic = DAILY_STOIC_PROMPTS[stoicIdx];
     const recentDays = Object.keys(prog.dailyLogs).sort().reverse().slice(0, 7);
     const weeklyDone = WEEKLY_REVIEW_CHECKLIST.filter((c) => prog.weeklyChecks[c.id]).length;
@@ -264,19 +277,19 @@ export class CompassView {
           <form id="al-comp-daily-form" class="al-vault-form-stack" style="margin-top:12px">
             <label>
               <strong>1. Un logro concreto de hoy</strong>
-              <textarea id="al-comp-win" class="al-inline-note" placeholder="¿Qué sacaste adelante hoy, aunque sea pequeño?">${esc(entry.win)}</textarea>
+              <textarea id="al-comp-win" class="al-inline-note" placeholder="Ej.: terminé el informe de laboratorio de Física">${esc(entry.win)}</textarea>
             </label>
             <label>
               <strong>2. Una fricción o aprendizaje</strong>
-              <textarea id="al-comp-friction" class="al-inline-note" placeholder="¿Qué te frenó, distrajo o enseñó algo importante?">${esc(entry.friction)}</textarea>
+              <textarea id="al-comp-friction" class="al-inline-note" placeholder="Ej.: miré el celular cada 10 minutos">${esc(entry.friction)}</textarea>
             </label>
             <label>
               <strong>3. Un ajuste concreto para mañana</strong>
-              <textarea id="al-comp-adjust" class="al-inline-note" placeholder="Una sola acción observable para mejorar mañana...">${esc(entry.adjustment)}</textarea>
+              <textarea id="al-comp-adjust" class="al-inline-note" placeholder="Ej.: dejar el celular en otro cuarto de 8 a 9">${esc(entry.adjustment)}</textarea>
             </label>
             <label>
               <strong>4. Gratitud o frase de cierre</strong>
-              <textarea id="al-comp-gratitude" class="al-inline-note" placeholder="Algo que valoras hoy o un principio que te recuerda tu norte...">${esc(entry.gratitude)}</textarea>
+              <textarea id="al-comp-gratitude" class="al-inline-note" placeholder="Ej.: gracias por el almuerzo en familia">${esc(entry.gratitude)}</textarea>
             </label>
             <div class="al-tool-group">
               <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Guardar diario del día</span></button>
@@ -292,7 +305,7 @@ export class CompassView {
               ${recentDays
                 .map(
                   (d) =>
-                    `<button type="button" class="al-step-pill ${d === this.selectedDay ? 'is-active' : 'is-done'}" data-comp-pick-day="${esc(d)}">${esc(d)}</button>`
+                    `<button type="button" class="al-step-pill ${d === this.selectedDay ? 'is-active' : 'is-done'}" data-comp-pick-day="${esc(d)}">${formatIsoToEs(d)}</button>`
                 )
                 .join('')}
             </div>`
@@ -346,7 +359,7 @@ export class CompassView {
                 .map((h) => {
                   const vals = Object.values(h.scores);
                   const avg = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '—';
-                  return `<span class="al-step-pill is-done">${esc(h.month)} · ${avg}/10</span>`;
+                  return `<span class="al-step-pill is-done">${esc(h.month.split('-').reverse().join('/'))} · ${avg}/10</span>`;
                 })
                 .join('')}
             </div>`
@@ -401,7 +414,7 @@ export class CompassView {
             ? `
           <form id="al-okr-form" class="al-study-card" style="margin-top:12px">
             <div class="al-form-grid-3">
-              <label><span>Objetivo a 90 días</span><input type="text" id="al-okr-title" placeholder="Ej. Terminar proyecto de grado con excelencia" required /></label>
+              <label><span>Objetivo a 90 días</span><input type="text" id="al-okr-title" placeholder="Ej.: Terminar el proyecto de grado" required /></label>
               <label>
                 <span>Área de vida</span>
                 ${renderCustomSelect({
@@ -422,7 +435,7 @@ export class CompassView {
             </div>
             <label>
               <span>Hitos clave (uno por línea, 2 a 6 hitos medibles)</span>
-              <textarea id="al-okr-milestones" class="al-inline-note" placeholder="Hito 1: Definir alcance&#10;Hito 2: Construir prototipo funcional&#10;Hito 3: Validar y presentar"></textarea>
+              <textarea id="al-okr-milestones" class="al-inline-note" placeholder="Ej.: Definir alcance&#10;Construir prototipo&#10;Validar y presentar"></textarea>
             </label>
             <div class="al-tool-group">
               <button type="submit" class="al-btn al-btn-primary">${Icons.check(15)}<span>Crear meta</span></button>
@@ -444,7 +457,7 @@ export class CompassView {
                     return `
                       <article class="al-study-card ${pct === 100 ? 'is-done' : ''}">
                         <div class="al-card-head">
-                          <span class="al-mono-pill">${esc(okr.area)} · Meta ${esc(okr.targetDate)}</span>
+                          <span class="al-mono-pill">${esc(okr.area)} · Meta ${formatIsoToEs(okr.targetDate)}</span>
                           <button type="button" class="al-icon-btn" data-okr-del="${esc(okr.id)}" title="Eliminar meta">${Icons.trash(14)}</button>
                         </div>
                         <h3 style="margin:4px 0">${esc(okr.title)}</h3>
@@ -465,7 +478,7 @@ export class CompassView {
                             .join('')}
                         </div>
                         <form class="al-vault-note-form" data-okr-add-ms="${esc(okr.id)}" style="margin-top:auto">
-                          <input type="text" class="al-vault-note-input" placeholder="Añadir hito clave..." />
+                          <input type="text" class="al-vault-note-input" placeholder="Ej.: entregar el borrador" aria-label="Nuevo hito" />
                           <button type="submit" class="al-btn al-btn-sm">${Icons.plus(13)}</button>
                         </form>
                       </article>`;
@@ -498,7 +511,7 @@ export class CompassView {
 
   private renderAntiHabitsTab(): string {
     const prog = lifeStore.get().progress.compass;
-    const today = todayStamp();
+    const today = this.today;
     const activePhase =
       URGE_SURFING_PHASES.find((p) => this.urgeRemaining <= p.startSec && this.urgeRemaining >= p.endSec) ??
       URGE_SURFING_PHASES[0];
@@ -560,8 +573,8 @@ export class CompassView {
             ? `
           <form id="al-ah-form" class="al-study-card" style="margin-top:12px">
             <div class="al-form-grid-2">
-              <label><span>Hábito a reducir</span><input type="text" id="al-ah-title" placeholder="Ej. Revisar redes al despertar" required /></label>
-              <label><span>Sustitución saludable</span><input type="text" id="al-ah-repl" placeholder="Ej. Tomar un vaso de agua y estirar 2 min" required /></label>
+              <label><span>Hábito a reducir</span><input type="text" id="al-ah-title" placeholder="Ej.: Revisar redes al despertar" required /></label>
+              <label><span>Sustitución saludable</span><input type="text" id="al-ah-repl" placeholder="Ej.: Tomar agua y estirar 2 min" required /></label>
             </div>
             <div class="al-tool-group">
               <button type="submit" class="al-btn al-btn-primary">${Icons.check(14)}<span>Guardar</span></button>
@@ -576,10 +589,12 @@ export class CompassView {
             .map((ah) => {
               const markedToday = ah.lastCleanDay === today;
               const logOpen = this.activeTriggerHabitId === ah.id;
+              // La racha solo se muestra si el último día limpio fue hoy o ayer (LIF-40).
+              const streak = ah.lastCleanDay && localDayDiff(ah.lastCleanDay, today) <= 1 ? ah.cleanDays : 0;
               return `
                 <article class="al-study-card ${markedToday ? 'is-done' : ''}">
                   <div class="al-card-head">
-                    <span class="al-mastery-badge">${ah.cleanDays} ${ah.cleanDays === 1 ? 'día limpio' : 'días limpios'}</span>
+                    <span class="al-mastery-badge">${streak} ${streak === 1 ? 'día limpio' : 'días limpios'}</span>
                     <button type="button" class="al-icon-btn" data-ah-del="${esc(ah.id)}" title="Eliminar">${Icons.trash(14)}</button>
                   </div>
                   <strong style="font-size:1rem">${esc(ah.title)}</strong>
@@ -598,8 +613,8 @@ export class CompassView {
                     logOpen
                       ? `
                     <form class="al-vault-form-stack" data-ah-log-form="${esc(ah.id)}" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle)">
-                      <label><span>¿Qué lo disparó?</span><input type="text" name="trigger" placeholder="Ej. Aburrimiento tras estudiar, estrés..." required /></label>
-                      <label><span>Sustitución aplicada</span><input type="text" name="replacement" value="${esc(ah.replacementDefault)}" required /></label>
+                      <label><span>¿Qué lo disparó?</span><input type="text" name="trigger" placeholder="Ej.: aburrimiento después de estudiar" required /></label>
+                      <label><span>Sustitución aplicada</span><input type="text" name="replacement" value="${esc(ah.replacementDefault)}" placeholder="Ej.: salí a caminar 5 minutos" required /></label>
                       <div class="al-tool-group">
                         <button type="submit" name="outcome" value="resisted" class="al-btn al-btn-sm al-btn-primary">Resistí el impulso</button>
                         <button type="submit" name="outcome" value="slipped" class="al-btn al-btn-sm">Recaí (reiniciar racha)</button>
@@ -643,6 +658,8 @@ export class CompassView {
       const clock = this.container?.querySelector('#al-urge-clock');
       if (this.urgeRemaining > 0) {
         if (clock) clock.textContent = `${this.urgeRemaining}s`;
+        const meter = this.container?.querySelector<HTMLProgressElement>('.al-urge-hero progress');
+        if (meter) meter.value = Math.round(((90 - this.urgeRemaining) / 90) * 100);
         // Re-render on phase boundaries
         if (this.urgeRemaining === 64 || this.urgeRemaining === 34) {
           if (this.container) this.render(this.container, this.onNavigate);
@@ -690,8 +707,9 @@ export class CompassView {
         },
         this.selectedDay
       );
-      this.statusMsg = `Diario del ${this.selectedDay} guardado.`;
+      this.statusMsg = `Diario del ${formatIsoToEs(this.selectedDay)} guardado.`;
       this.render(container, this.onNavigate);
+      announce(this.statusMsg);
     });
 
     // Rueda de la vida
@@ -717,7 +735,8 @@ export class CompassView {
         this.render(container, this.onNavigate);
       });
     });
-    container.querySelector('#al-comp-reset-weekly')?.addEventListener('click', () => {
+    container.querySelector('#al-comp-reset-weekly')?.addEventListener('click', async () => {
+      if (!(await confirmDanger('Reiniciar semana', 'Se desmarca toda la revisión semanal.', 'Reiniciar'))) return;
       lifeStore.updateProgress('compass', { weeklyChecks: {} });
       this.statusMsg = 'Revisión semanal reiniciada para la nueva semana.';
       this.render(container, this.onNavigate);
@@ -787,9 +806,11 @@ export class CompassView {
       });
     });
     container.querySelectorAll<HTMLButtonElement>('[data-okr-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar meta', 'La meta y sus hitos se borran. No se puede deshacer.'))) return;
         lifeStore.deleteCompassOkr(btn.dataset.okrDel!);
         this.render(container, this.onNavigate);
+        showToast('Meta eliminada.');
       });
     });
 
@@ -810,8 +831,7 @@ export class CompassView {
     });
     container.querySelector('#al-comp-jump-sos')?.addEventListener('click', () => {
       this.stopUrgeTimer();
-      if (this.onNavigate) this.onNavigate('calm', { sos: true });
-      else window.location.hash = '#calm?sos=1';
+      this.onNavigate?.('calm', { sos: true });
     });
 
     container.querySelector('#al-ah-toggle-new')?.addEventListener('click', () => {
@@ -833,9 +853,11 @@ export class CompassView {
       this.render(container, this.onNavigate);
     });
     container.querySelectorAll<HTMLButtonElement>('[data-ah-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar anti-hábito', 'Se borran su racha y su registro de disparadores.'))) return;
         lifeStore.deleteAntiHabit(btn.dataset.ahDel!);
         this.render(container, this.onNavigate);
+        showToast('Anti-hábito eliminado.');
       });
     });
     container.querySelectorAll<HTMLButtonElement>('[data-ah-clean]').forEach((btn) => {

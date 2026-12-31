@@ -4,6 +4,9 @@ import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel } from '../types';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
+import { announce, confirmDanger, showToast } from '../ui/CustomControls';
+import { debounce } from '../ui/debounce';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 
 const WRITING_TUTORIALS: Record<'retos' | 'analizador' | 'plantillas', Omit<SectionTutorialSpec, 'id' | 'moduleName'>> = {
   retos: {
@@ -78,10 +81,23 @@ function esc(raw: string): string {
 export class WritingView {
   private showModel = false;
   private feedbackMsg = '';
+  private reshuffles = 0;
+  private saveDraft = debounce((id: string, val: string) => {
+    lifeStore.updateProgress('writing', { drafts: { ...lifeStore.get().progress.writing.drafts, [id]: val } });
+  });
+  private saveFree = debounce((val: string) => {
+    lifeStore.updateProgress('writing', { freeDraft: val });
+    if (val.trim().length >= 30) lifeStore.markHabit('writing');
+  });
+
+  public unmount(): void {
+    this.saveDraft.flush();
+    this.saveFree.flush();
+  }
 
   private getPool(diff: DifficultyLevel): WritingChallenge[] {
     const filtered = WRITING_CHALLENGES.filter((c) => c.difficulty === diff);
-    return filtered.length > 0 ? filtered : WRITING_CHALLENGES;
+    return shuffleBySeed(filtered.length > 0 ? filtered : WRITING_CHALLENGES, daySeed(this.reshuffles), (c) => c.id);
   }
 
   public render(container: HTMLElement): void {
@@ -187,7 +203,10 @@ export class WritingView {
             <span class="al-mastery-badge">${difficultyLabel(ch.difficulty)}</span>
             ${best > 0 ? `<span class="al-mastery-badge">Mejor: ${best}/100</span>` : ''}
           </div>
-          <span class="al-mono-pill">Reto ${(idx % total) + 1}/${total}</span>
+          <div class="al-tool-group">
+            <span class="al-mono-pill">Reto ${(idx % total) + 1}/${total}</span>
+            <button type="button" class="al-btn al-btn-sm" id="al-write-shuffle">Barajar</button>
+          </div>
         </div>
 
         <h2 style="margin:8px 0 4px">${esc(ch.title)}</h2>
@@ -205,18 +224,27 @@ export class WritingView {
         }
 
         <label for="al-write-draft" style="display:block;font-weight:600;font-size:0.86rem;margin-bottom:4px">Tu versión clara (máximo ${ch.maxWords} palabras):</label>
-        <textarea id="al-write-draft" class="al-inline-note" style="min-height:96px" placeholder="Reescribe aquí sin rodeos...">${esc(draft)}</textarea>
+        <textarea id="al-write-draft" class="al-inline-note" style="min-height:96px" placeholder="Ej.: Necesito tu aprobación antes del viernes para publicar el informe.">${esc(draft)}</textarea>
 
         <div style="margin-top:10px" id="al-write-metrics-slot">
           ${this.renderMetricsBox(draft, diff, ch.maxWords)}
         </div>
 
-        ${this.feedbackMsg ? `<p class="al-muted" style="margin:8px 0 0;font-weight:600">${esc(this.feedbackMsg)}</p>` : ''}
+        ${
+          this.feedbackMsg
+            ? `<div class="al-study-card" style="margin-top:8px">
+                <p style="margin:0;font-weight:600">${esc(this.feedbackMsg)}</p>
+                <div class="al-tool-group">
+                  <button type="button" class="al-btn al-btn-primary" data-wnext>Siguiente → (${(idx % total) + 1}/${total})</button>
+                </div>
+              </div>`
+            : ''
+        }
 
         <div class="al-tool-group" style="margin-top:12px">
           <button type="button" class="al-btn al-btn-primary" id="al-write-eval">${Icons.check(15)}<span>Evaluar y guardar reto</span></button>
           <button type="button" class="al-btn" id="al-write-model">${this.showModel ? 'Ocultar modelo' : 'Ver modelo sugerido'}</button>
-          <button type="button" class="al-btn" id="al-write-next">Siguiente reto</button>
+          ${this.feedbackMsg ? '' : '<button type="button" class="al-btn" data-wnext>Saltar reto →</button>'}
         </div>
 
         ${
@@ -242,7 +270,7 @@ export class WritingView {
         <label for="al-write-free" class="al-muted" style="display:block;margin-bottom:6px;font-size:0.86rem">
           Pega aquí un correo, resumen, tesis o mensaje importante. Se guarda automáticamente al escribir:
         </label>
-        <textarea id="al-write-free" class="al-inline-note" style="min-height:150px" placeholder="Escribe o pega tu texto aquí...">${esc(freeDraft)}</textarea>
+        <textarea id="al-write-free" class="al-inline-note" style="min-height:150px" placeholder="Ej.: Hola, profesor: le escribo para consultar la fecha del examen parcial.">${esc(freeDraft)}</textarea>
         <div style="margin-top:12px" id="al-write-free-slot">
           ${this.renderMetricsBox(freeDraft, diff)}
         </div>
@@ -288,11 +316,11 @@ export class WritingView {
       const val = draftEl.value;
       const slot = container.querySelector('#al-write-metrics-slot');
       if (slot) slot.innerHTML = this.renderMetricsBox(val, diff, ch.maxWords);
-      const nextDrafts = { ...lifeStore.get().progress.writing.drafts, [ch.id]: val };
-      lifeStore.updateProgress('writing', { drafts: nextDrafts });
+      this.saveDraft(ch.id, val);
     });
 
     container.querySelector('#al-write-eval')?.addEventListener('click', () => {
+      this.saveDraft.flush();
       const val = draftEl?.value.trim() ?? '';
       if (!val) {
         this.feedbackMsg = 'Escribe primero tu propuesta de síntesis antes de evaluar.';
@@ -308,6 +336,7 @@ export class WritingView {
           ? `Reto dominado con ${finalScore}/100 (${analysis.wordCount} palabras). Guardado en tu progreso.`
           : `Guardado con ${finalScore}/100. Acorta un poco o limpia frases de relleno para superar 75/100.`;
       this.render(container);
+      announce(this.feedbackMsg);
     });
 
     container.querySelector('#al-write-model')?.addEventListener('click', () => {
@@ -315,12 +344,19 @@ export class WritingView {
       this.render(container);
     });
 
-    container.querySelector('#al-write-next')?.addEventListener('click', () => {
+    const goTo = (challengeIdx: number) => {
+      this.saveDraft.flush();
       this.showModel = false;
       this.feedbackMsg = '';
-      const cur = lifeStore.get().progress.writing.challengeIdx;
-      lifeStore.updateProgress('writing', { challengeIdx: (cur + 1) % poolLen });
+      lifeStore.updateProgress('writing', { challengeIdx });
       this.render(container);
+    };
+    container.querySelector('[data-wnext]')?.addEventListener('click', () => {
+      goTo((lifeStore.get().progress.writing.challengeIdx + 1) % poolLen);
+    });
+    container.querySelector('#al-write-shuffle')?.addEventListener('click', () => {
+      this.reshuffles += 1;
+      goTo(0);
     });
 
     const freeEl = container.querySelector<HTMLTextAreaElement>('#al-write-free');
@@ -328,19 +364,24 @@ export class WritingView {
       const val = freeEl.value;
       const slot = container.querySelector('#al-write-free-slot');
       if (slot) slot.innerHTML = this.renderMetricsBox(val, diff);
-      lifeStore.updateProgress('writing', { freeDraft: val });
-      if (val.trim().length >= 30) lifeStore.markHabit('writing');
+      this.saveFree(val);
     });
 
-    container.querySelector('#al-write-free-clear')?.addEventListener('click', () => {
+    container.querySelector('#al-write-free-clear')?.addEventListener('click', async () => {
+      if (!freeEl?.value.trim()) return;
+      if (!(await confirmDanger('Limpiar borrador', 'Se borra el texto del analizador. No se puede deshacer.', 'Limpiar'))) return;
+      this.saveFree.cancel();
       lifeStore.updateProgress('writing', { freeDraft: '' });
       this.render(container);
+      showToast('Borrador limpiado.');
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-wtpl]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const tpl = WRITING_TEMPLATES.find((t) => t.id === btn.dataset.wtpl);
         if (!tpl) return;
+        const current = lifeStore.get().progress.writing.freeDraft.trim();
+        if (current && current !== tpl.body && !(await confirmDanger('Reemplazar borrador', 'La plantilla reemplaza el texto que tienes en el analizador.', 'Reemplazar'))) return;
         lifeStore.updateProgress('writing', { freeDraft: tpl.body, activeTab: 'analizador' });
         this.render(container);
       });

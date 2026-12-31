@@ -9,8 +9,10 @@ export function detectPitchYin(
 ): { freq: number; clarity: number } | null {
   const minTau = Math.max(2, Math.floor(sampleRate / maxHz));
   const maxTau = Math.min(Math.ceil(sampleRate / minHz), Math.floor(samples.length / 2));
+  if (maxTau <= minTau || samples.length < minTau * 2 + 2) return null;
   // shortcut: ventana tope 2048 para no cargar el hilo principal; subir si se quieren notas bajo 65 Hz.
   const win = Math.min(2048, samples.length - maxTau);
+  if (win < 2) return null;
 
   const cmnd = new Float32Array(maxTau + 1);
   cmnd[0] = 1;

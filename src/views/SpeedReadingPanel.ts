@@ -8,10 +8,15 @@ import {
   SPEED_PASSAGES,
 } from '../data/SpeedReadingBank';
 import { Icons } from '../icons';
+import { generateComprehensionPack } from '../services/ComprehensionGenerator';
 import { lifeStore } from '../state/LifeStore';
+import { shuffleBySeed } from '../ui/shuffle';
 import { WikisourceArticle } from '../services/OnlineApi';
 
 export type SpeedSubTab = 'puntero' | 'ocular' | 'respiracion' | 'memoria';
+
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export class SpeedReadingPanel {
   private subTab: SpeedSubTab = 'puntero';
@@ -40,6 +45,8 @@ export class SpeedReadingPanel {
   private periphFlashing = false;
   private periphResult = '';
   private periphTimerId = 0;
+  private periphRound = 0;
+  private quizTitle = '';
 
   private flashIdx = 0;
   private flashVisible = false;
@@ -59,6 +66,31 @@ export class SpeedReadingPanel {
   private memoryQuizMode = false;
   private memoryGuesses: (string | null)[] = Array(6).fill(null);
   private memoryChecked = false;
+  /** Una sola anotación por intento: corregir tras ver la respuesta no vuelve a contar (LIF-53). */
+  private memoryRecorded = false;
+
+  public isRunning(): boolean {
+    return this.pacerPlaying || this.saccadePlaying || this.breathRunning;
+  }
+
+  /** Texto y preguntas en juego: pasaje del banco o el libro abierto (preguntas generadas, LIF-23). */
+  private currentReading(activeArticle: WikisourceArticle | null) {
+    const passage = SPEED_PASSAGES[this.passageIdx % SPEED_PASSAGES.length];
+    const book = this.useActiveArticle && activeArticle && activeArticle.paragraphs.length > 0 ? activeArticle : null;
+    const paragraphs = book ? book.paragraphs.slice(0, 5) : passage.paragraphs;
+    const questions = book
+      ? generateComprehensionPack(paragraphs.join('\n\n'), 1, 12)
+          .filter((q) => q.kind === 'cloze' || q.kind === 'tf')
+          .slice(0, 4)
+          .map((q) => ({ prompt: q.prompt, options: q.options, correctIdx: q.answer[0], explanation: q.explanation }))
+      : passage.questions;
+    return {
+      usingBook: Boolean(book),
+      title: book ? book.title : passage.title,
+      text: paragraphs.join(' '),
+      questions,
+    };
+  }
 
   public stopAllTimers(): void {
     if (this.pacerTimerId) window.clearInterval(this.pacerTimerId);
@@ -116,12 +148,12 @@ export class SpeedReadingPanel {
   }
 
   private renderPointerTab(activeArticle: WikisourceArticle | null): string {
-    const passage = SPEED_PASSAGES[this.passageIdx % SPEED_PASSAGES.length];
-    const usingBook = this.useActiveArticle && activeArticle && activeArticle.paragraphs.length > 0;
-    const text = usingBook
-      ? activeArticle!.paragraphs.slice(0, 5).join(' ')
-      : passage.paragraphs.join(' ');
-    const title = usingBook ? activeArticle!.title : passage.title;
+    const { usingBook, title, text, questions } = this.currentReading(activeArticle);
+    if (title !== this.quizTitle) {
+      this.quizTitle = title;
+      this.selectedAnswers = {};
+      this.quizSubmitted = false;
+    }
     const chunks = buildPointerChunks(text, this.wordsPerFixation);
     const totalWords = text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -133,11 +165,11 @@ export class SpeedReadingPanel {
             : idx < this.pacerChunkIdx
             ? 'al-pacer-chunk is-read'
             : 'al-pacer-chunk';
-        return `<span class="${cls}" data-pacer-idx="${idx}">${ch.replace(/</g, '&lt;')}</span>`;
+        return `<span class="${cls}" data-pacer-idx="${idx}">${esc(ch)}</span>`;
       })
       .join(' ');
 
-    const correctCount = passage.questions.reduce(
+    const correctCount = questions.reduce(
       (acc, q, i) => acc + (this.selectedAnswers[i] === q.correctIdx ? 1 : 0),
       0
     );
@@ -145,7 +177,7 @@ export class SpeedReadingPanel {
       totalWords,
       this.pacerElapsedSec || (totalWords / Math.max(150, this.pacerWpm)) * 60,
       correctCount,
-      passage.questions.length
+      questions.length
     );
 
     return `
@@ -160,7 +192,7 @@ export class SpeedReadingPanel {
             ).join('')}
             ${
               activeArticle && activeArticle.paragraphs.length > 0
-                ? `<button type="button" class="al-chip-btn ${usingBook ? 'is-active' : ''}" id="al-pacer-use-book">Texto abierto (${activeArticle.title.slice(0, 18)})</button>`
+                ? `<button type="button" class="al-chip-btn ${usingBook ? 'is-active' : ''}" id="al-pacer-use-book">Texto abierto (${esc(activeArticle.title.slice(0, 18))})</button>`
                 : ''
             }
           </div>
@@ -195,7 +227,7 @@ export class SpeedReadingPanel {
         </div>
 
         <div class="al-pacer-page" aria-live="off">
-          <div class="al-pacer-page-title">${title}</div>
+          <div class="al-pacer-page-title">${esc(title)}</div>
           <div class="al-pacer-text">${chunksHtml}</div>
         </div>
         <p class="al-muted" style="margin:0;font-size:0.82rem">
@@ -204,7 +236,9 @@ export class SpeedReadingPanel {
       </div>
 
       ${
-        this.showQuiz && !usingBook
+        this.showQuiz && questions.length === 0
+          ? '<div class="al-study-card"><p class="al-muted">Este texto es muy corto para generar preguntas.</p></div>'
+          : this.showQuiz
           ? `
         <div class="al-study-card">
           <div class="al-card-head">
@@ -212,11 +246,11 @@ export class SpeedReadingPanel {
             <span class="al-mastery-badge">Ritmo medido: ${metrics.rawWpm} PPM</span>
           </div>
           <div class="al-cockpit-list">
-            ${passage.questions
+            ${questions
               .map(
                 (q, qi) => `
               <div class="al-result-item">
-                <strong>${qi + 1}. ${q.prompt}</strong>
+                <strong>${qi + 1}. ${esc(q.prompt)}</strong>
                 <div class="al-tool-group" style="margin-top:6px">
                   ${q.options
                     .map((opt, oi) => {
@@ -225,12 +259,12 @@ export class SpeedReadingPanel {
                       const isWrong = this.quizSubmitted && picked && oi !== q.correctIdx;
                       return `
                         <button type="button" class="al-chip-btn ${picked ? 'is-active' : ''} ${isRight ? 'is-done' : ''} ${isWrong ? 'is-danger' : ''}" data-speed-q="${qi}" data-speed-opt="${oi}">
-                          ${opt}
+                          ${esc(opt)}
                         </button>`;
                     })
                     .join('')}
                 </div>
-                ${this.quizSubmitted ? `<span class="al-muted" style="font-size:0.8rem">${q.explanation}</span>` : ''}
+                ${this.quizSubmitted ? `<span class="al-muted" style="font-size:0.8rem">${esc(q.explanation)}</span>` : ''}
               </div>`
               )
               .join('')}
@@ -245,18 +279,19 @@ export class SpeedReadingPanel {
           </div>
         </div>`
           : ''
-      }
+      }${usingBook ? '<p class="al-muted" style="font-size:0.8rem">Preguntas generadas automáticamente a partir del texto abierto.</p>' : ''}
     `;
   }
 
   private renderOcularTab(): string {
     const pair = PERIPHERAL_ROUNDS[this.periphIdx % PERIPHERAL_ROUNDS.length];
     const flashText = FLASH_PHRASES[this.flashIdx % FLASH_PHRASES.length];
-    const options = [
-      `${pair.left} · ${pair.right}`,
-      `${pair.distractors[0]} · ${pair.right}`,
-      `${pair.left} · ${pair.distractors[1]}`,
-    ];
+    const right = `${pair.left} · ${pair.right}`;
+    const options = shuffleBySeed(
+      [right, `${pair.distractors[0]} · ${pair.right}`, `${pair.left} · ${pair.distractors[1]}`],
+      this.periphRound,
+      (o) => o
+    );
 
     return `
       <div class="al-speed-grid">
@@ -300,8 +335,8 @@ export class SpeedReadingPanel {
             <button type="button" class="al-btn al-btn-primary" id="al-periph-flash">${Icons.sparkles(14)}<span>Destello (350 ms)</span></button>
             ${options
               .map(
-                (opt, i) =>
-                  `<button type="button" class="al-chip-btn" data-periph-pick="${i}">${opt}</button>`
+                (opt) =>
+                  `<button type="button" class="al-chip-btn" data-periph-ok="${opt === right ? '1' : '0'}">${opt}</button>`
               )
               .join('')}
           </div>
@@ -488,6 +523,8 @@ export class SpeedReadingPanel {
       this.useActiveArticle = true;
       this.pacerChunkIdx = 0;
       this.showQuiz = false;
+      this.selectedAnswers = {};
+      this.quizSubmitted = false;
       rerender();
     });
 
@@ -517,9 +554,7 @@ export class SpeedReadingPanel {
         rerender();
         return;
       }
-      const passage = SPEED_PASSAGES[this.passageIdx % SPEED_PASSAGES.length];
-      const usingBook = this.useActiveArticle && activeArticle && activeArticle.paragraphs.length > 0;
-      const text = usingBook ? activeArticle!.paragraphs.slice(0, 5).join(' ') : passage.paragraphs.join(' ');
+      const { text } = this.currentReading(activeArticle);
       const chunks = buildPointerChunks(text, this.wordsPerFixation);
       if (this.pacerChunkIdx >= chunks.length - 1) this.pacerChunkIdx = 0;
 
@@ -568,6 +603,7 @@ export class SpeedReadingPanel {
 
     container.querySelectorAll<HTMLButtonElement>('[data-speed-q]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this.quizSubmitted) return;
         const qi = Number(btn.dataset.speedQ);
         const oi = Number(btn.dataset.speedOpt);
         this.selectedAnswers[qi] = oi;
@@ -576,10 +612,11 @@ export class SpeedReadingPanel {
     });
 
     container.querySelector('#al-speed-grade')?.addEventListener('click', () => {
+      if (this.quizSubmitted) return;
       this.quizSubmitted = true;
-      const passage = SPEED_PASSAGES[this.passageIdx % SPEED_PASSAGES.length];
-      const totalWords = passage.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
-      const correctCount = passage.questions.reduce(
+      const { title, text, questions } = this.currentReading(activeArticle);
+      const totalWords = text.split(/\s+/).filter(Boolean).length;
+      const correctCount = questions.reduce(
         (acc, q, i) => acc + (this.selectedAnswers[i] === q.correctIdx ? 1 : 0),
         0
       );
@@ -587,9 +624,9 @@ export class SpeedReadingPanel {
         totalWords,
         this.pacerElapsedSec || 25,
         correctCount,
-        passage.questions.length
+        questions.length
       );
-      lifeStore.recordReaderArticle(`Lectura veloz: ${passage.title}`, totalWords, comprehensionPct);
+      lifeStore.recordReaderArticle(`Lectura veloz: ${title}`, totalWords, comprehensionPct);
       rerender();
     });
 
@@ -617,6 +654,8 @@ export class SpeedReadingPanel {
     });
 
     container.querySelector('#al-periph-flash')?.addEventListener('click', () => {
+      window.clearTimeout(this.periphTimerId);
+      this.periphRound += 1;
       this.periphFlashing = true;
       this.periphResult = '';
       rerender();
@@ -626,10 +665,9 @@ export class SpeedReadingPanel {
       }, 360);
     });
 
-    container.querySelectorAll<HTMLButtonElement>('[data-periph-pick]').forEach((btn) => {
+    container.querySelectorAll<HTMLButtonElement>('[data-periph-ok]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.periphPick);
-        if (idx === 0) {
+        if (btn.dataset.periphOk === '1') {
           this.periphResult = '¡Exacto! Subiendo amplitud visual al siguiente nivel.';
           this.periphIdx = (this.periphIdx + 1) % PERIPHERAL_ROUNDS.length;
           lifeStore.markHabit('read');
@@ -641,6 +679,7 @@ export class SpeedReadingPanel {
     });
 
     container.querySelector('#al-flash-run')?.addEventListener('click', () => {
+      window.clearTimeout(this.flashTimerId);
       this.flashVisible = true;
       this.flashRevealed = false;
       rerender();
@@ -656,6 +695,7 @@ export class SpeedReadingPanel {
     });
 
     container.querySelector('#al-flash-next')?.addEventListener('click', () => {
+      window.clearTimeout(this.flashTimerId);
       this.flashIdx = (this.flashIdx + 1) % FLASH_PHRASES.length;
       this.flashVisible = false;
       this.flashRevealed = false;
@@ -711,6 +751,7 @@ export class SpeedReadingPanel {
         this.memoryQuizMode = false;
         this.memoryGuesses = Array(6).fill(null);
         this.memoryChecked = false;
+        this.memoryRecorded = false;
         rerender();
       });
     });
@@ -718,7 +759,10 @@ export class SpeedReadingPanel {
     container.querySelector('#al-mem-toggle-mode')?.addEventListener('click', () => {
       this.memoryQuizMode = !this.memoryQuizMode;
       this.memoryChecked = false;
-      if (!this.memoryQuizMode) this.memoryGuesses = Array(6).fill(null);
+      if (!this.memoryQuizMode) {
+        this.memoryGuesses = Array(6).fill(null);
+        this.memoryRecorded = false;
+      }
       rerender();
     });
 
@@ -738,7 +782,10 @@ export class SpeedReadingPanel {
         (acc, item, i) => acc + (this.memoryGuesses[i] === item.concept ? 1 : 0),
         0
       );
-      lifeStore.recordReaderArticle(`Palacio Loci: ${deck.title}`, 60, Math.round((hits / 6) * 100));
+      if (!this.memoryRecorded) {
+        this.memoryRecorded = true;
+        lifeStore.recordReaderArticle(`Palacio Loci: ${deck.title}`, 60, Math.round((hits / 6) * 100));
+      }
       rerender();
     });
   }

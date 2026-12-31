@@ -572,7 +572,7 @@
   cursor: default;
 }
 
-.al-quiz-opt:disabled:not(.is-picked):not(.is-right) {
+.al-quiz-opt:disabled:not(.is-picked):not(.is-right):not(.is-correct):not(.is-wrong) {
   opacity: 0.65;
 }
 

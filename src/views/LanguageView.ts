@@ -8,7 +8,11 @@ import { Icons } from '../icons';
 import { lookupWiktionary } from '../services/OnlineApi';
 import { lifeStore } from '../state/LifeStore';
 import { DifficultyLevel, OrthographyQuestion, OrthographyTopic, VocabPair } from '../types';
+import { findClozeRange } from '../ui/cloze';
+import { announce, confirmDanger } from '../ui/CustomControls';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
+import { bindPagination, paginate } from '../ui/Pagination';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 import { bindTutorialBanners, renderTutorialBanner, SectionTutorialSpec } from '../ui/TutorialBanner';
 
 type OrthoTopicFilter = 'todos' | OrthographyTopic;
@@ -80,10 +84,6 @@ function esc(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function buildHintForQuestion(q: OrthographyQuestion): string {
   if (q.hint && q.hint.trim()) return q.hint.trim();
   const topic = inferOrthoTopic(q);
@@ -91,26 +91,9 @@ function buildHintForQuestion(q: OrthographyQuestion): string {
 }
 
 function buildClozeSentence(word: string, example: string): string {
-  const cleanWord = word.trim();
-  const exactRe = new RegExp(`\\b${escapeRegex(cleanWord)}\\b`, 'i');
-  if (exactRe.test(example)) {
-    return esc(example).replace(
-      new RegExp(`\\b${escapeRegex(esc(cleanWord))}\\b`, 'i'),
-      '<span class="al-blank">______</span>'
-    );
-  }
-  const minStem = Math.max(4, Math.floor(cleanWord.length * 0.6));
-  for (let len = cleanWord.length - 1; len >= minStem; len--) {
-    const stem = cleanWord.slice(0, len);
-    const stemRe = new RegExp(`\\b${escapeRegex(stem)}[a-záéíóúüñ]*\\b`, 'i');
-    if (stemRe.test(example)) {
-      return esc(example).replace(
-        new RegExp(`\\b${escapeRegex(esc(stem))}[a-záéíóúüñ]*\\b`, 'i'),
-        '<span class="al-blank">______</span>'
-      );
-    }
-  }
-  return `${esc(example)} <span class="al-blank">______</span>`;
+  const blank = '<span class="al-blank">______</span>';
+  const range = findClozeRange(word, example);
+  return range ? `${esc(example.slice(0, range[0]))}${blank}${esc(example.slice(range[1]))}` : `${esc(example)} ${blank}`;
 }
 
 interface IndexedOrtho {
@@ -132,6 +115,11 @@ export class LanguageView {
   private orthoPicked: number | null = null;
   private showHint = false;
   private missedCursor = 0;
+  /** Lo respondido se mantiene en pantalla hasta «Siguiente →» (LIF-22). */
+  private orthoRound: { item: IndexedOrtho; pos: number; total: number } | null = null;
+  private vocabRound: { item: VocabPair; options: VocabPair[]; correctIdx: number; pos: number; total: number } | null = null;
+  private reshuffles = 0;
+  private glossaryPage = 1;
   private exam: ExamState | null = null;
 
   private vocabQuizPicked: number | null = null;
@@ -154,7 +142,7 @@ export class LanguageView {
   private getPracticePool(topic: OrthoTopicFilter, diff: DifficultyLevel): IndexedOrtho[] {
     const all = this.getIndexedBank();
     const byTopic = topic === 'todos' ? all : all.filter((x) => x.topic === topic);
-    const base = byTopic.length > 0 ? byTopic : all;
+    const base = shuffleBySeed(byTopic.length > 0 ? byTopic : all, daySeed(this.reshuffles), (x) => x.q.id);
 
     if (diff === 'basico') {
       const onlyBasic = base.filter((x) => x.diff === 'basico');
@@ -187,11 +175,11 @@ export class LanguageView {
         seen.add(item.q.id);
       }
     }
-    const shuffled = [...combined].sort((a, b) => {
-      const sa = (a.bankIdx * 37 + Date.now() % 97) % 101;
-      const sb = (b.bankIdx * 37 + Date.now() % 97) % 101;
-      return sa - sb;
-    });
+    const shuffled = [...combined];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
     const selected = shuffled.slice(0, Math.min(10, shuffled.length));
     this.exam = {
       questions: selected,
@@ -205,15 +193,10 @@ export class LanguageView {
   }
 
   private getVocabPool(diff: DifficultyLevel): VocabPair[] {
-    if (diff === 'basico') {
-      const subset = VOCABULARY_DECK.filter((v, idx) => (v.difficulty ?? (idx % 3 === 0 ? 'basico' : idx % 3 === 1 ? 'intermedio' : 'avanzado')) === 'basico');
-      return subset.length >= 4 ? subset : VOCABULARY_DECK;
-    }
-    if (diff === 'avanzado') {
-      const subset = VOCABULARY_DECK.filter((v, idx) => (v.difficulty ?? (idx % 3 === 0 ? 'basico' : idx % 3 === 1 ? 'intermedio' : 'avanzado')) === 'avanzado');
-      return subset.length >= 4 ? subset : VOCABULARY_DECK;
-    }
-    return VOCABULARY_DECK;
+    const levels: DifficultyLevel[] = ['basico', 'intermedio', 'avanzado'];
+    const subset =
+      diff === 'intermedio' ? [] : VOCABULARY_DECK.filter((v, idx) => (v.difficulty ?? levels[idx % 3]) === diff);
+    return shuffleBySeed(subset.length >= 4 ? subset : VOCABULARY_DECK, daySeed(this.reshuffles), (v) => v.word);
   }
 
   private getVocabChoices(target: VocabPair, seed: number): { options: VocabPair[]; correctIdx: number } {
@@ -230,11 +213,8 @@ export class LanguageView {
       if (distractors.length >= 3) break;
       if (!distractors.some((d) => d.word === cand.word)) distractors.push(cand);
     }
-    const list = [target, ...distractors];
-    const rot = seed % list.length;
-    const rotated = [...list.slice(rot), ...list.slice(0, rot)];
-    const correctIdx = rotated.findIndex((x) => x.word === target.word);
-    return { options: rotated, correctIdx };
+    const options = shuffleBySeed([target, ...distractors], seed, (v) => v.word);
+    return { options, correctIdx: options.findIndex((x) => x.word === target.word) };
   }
 
   public render(container: HTMLElement): void {
@@ -315,6 +295,8 @@ export class LanguageView {
   private renderOrthoControlsHtml(mode: OrthoMode, topic: OrthoTopicFilter): string {
     const lProg = lifeStore.get().progress.language;
     const topics: OrthoTopicFilter[] = ['todos', 'tildes', 'homofonos', 'b_v_g_j', 'puntuacion', 'sintaxis'];
+    const shuffleBtn =
+      mode === 'practica' ? '<button type="button" class="al-btn al-btn-sm" data-lang-shuffle>Barajar</button>' : '';
 
     return `
       <div class="al-toolbar">
@@ -331,6 +313,7 @@ export class LanguageView {
             )
             .join('')}
         </div>
+        ${shuffleBtn}
       </div>
     `;
   }
@@ -347,6 +330,11 @@ export class LanguageView {
     if (mode === 'examen') {
       if (!this.exam) this.startExam(topic, diff);
       return controls + this.renderExamHtml(diff);
+    }
+
+    const frozen = this.orthoPicked !== null ? this.orthoRound : null;
+    if (frozen) {
+      return controls + this.renderSingleOrthoCard(frozen.item, frozen.pos, frozen.total, diff, mode === 'repaso_fallos');
     }
 
     if (mode === 'repaso_fallos') {
@@ -371,13 +359,15 @@ export class LanguageView {
         `;
       }
 
-      const item = missedPool[this.missedCursor % missedPool.length];
-      return controls + this.renderSingleOrthoCard(item, (this.missedCursor % missedPool.length) + 1, missedPool.length, diff, true);
+      const at = this.missedCursor % missedPool.length;
+      this.orthoRound = { item: missedPool[at], pos: at + 1, total: missedPool.length };
+      return controls + this.renderSingleOrthoCard(missedPool[at], at + 1, missedPool.length, diff, true);
     }
 
     const pool = this.getPracticePool(topic, diff);
-    const item = pool[orthoIdx % pool.length];
-    return controls + this.renderSingleOrthoCard(item, (orthoIdx % pool.length) + 1, pool.length, diff, false);
+    const at = orthoIdx % pool.length;
+    this.orthoRound = { item: pool[at], pos: at + 1, total: pool.length };
+    return controls + this.renderSingleOrthoCard(pool[at], at + 1, pool.length, diff, false);
   }
 
   private renderSingleOrthoCard(
@@ -441,7 +431,7 @@ export class LanguageView {
           <div class="al-rule-box ${isCorrect ? 'is-ok' : 'is-warn'}">
             <strong>${isCorrect ? 'Correcto. Marcada como dominada.' : `La forma correcta es «${esc(q.options[q.correctIndex])}». Guardada en tu cola de fallos.`}</strong>
             <p>${esc(q.rule)}</p>
-            <button type="button" class="al-btn al-btn-primary" id="al-ortho-next">${isMissedQueue ? 'Siguiente fallo' : 'Siguiente pregunta'}</button>
+            <button type="button" class="al-btn al-btn-primary" id="al-ortho-next">Siguiente → (${pos}/${total})</button>
           </div>`
             : ''
         }
@@ -548,7 +538,7 @@ export class LanguageView {
             <strong>${isCorrect ? 'Correcto.' : `Correcta: «${esc(item.q.options[item.q.correctIndex])}».`}</strong>
             <p>${esc(item.q.rule)}</p>
             <button type="button" class="al-btn al-btn-primary" id="al-exam-next">
-              ${exam.currentIdx + 1 >= exam.questions.length ? 'Ver nota final' : 'Siguiente pregunta'}
+              ${exam.currentIdx + 1 >= exam.questions.length ? 'Ver nota final' : `Siguiente → (${exam.currentIdx + 1}/${exam.questions.length})`}
             </button>
           </div>`
             : ''
@@ -568,6 +558,7 @@ export class LanguageView {
           <button type="button" class="al-seg-btn ${vocabMode === 'cloze' ? 'is-active' : ''}" data-vmode="cloze">Completar frase</button>
         </div>
         <span class="al-mono-pill">Nivel ${difficultyLabel(diff)} · ${pool.length} palabras</span>
+        <button type="button" class="al-btn al-btn-sm" data-lang-shuffle>Barajar</button>
       </div>
     `;
 
@@ -604,7 +595,7 @@ export class LanguageView {
               id="al-vocab-note"
               class="al-inline-note"
               data-note-word="${esc(item.word)}"
-              placeholder="Escribe una frase tuya usando «${esc(item.word)}» o un recordatorio de cuándo decirla..."
+              placeholder="Ej.: Hoy usé «${esc(item.word)}» al explicar mi propuesta."
             >${esc(savedNote)}</textarea>
             <div class="al-tool-group">
               <button type="button" class="al-btn al-btn-sm" id="al-vocab-save-note">${Icons.check(14)}<span>Guardar nota</span></button>
@@ -625,8 +616,16 @@ export class LanguageView {
       `;
     }
 
-    const item = pool[this.vocabQuizCursor % pool.length];
-    const { options, correctIdx } = this.getVocabChoices(item, this.vocabQuizCursor + 7);
+    if (this.vocabQuizPicked === null || !this.vocabRound) {
+      const at = this.vocabQuizCursor % pool.length;
+      this.vocabRound = {
+        item: pool[at],
+        ...this.getVocabChoices(pool[at], this.vocabQuizCursor + 7),
+        pos: at + 1,
+        total: pool.length,
+      };
+    }
+    const { item, options, correctIdx, pos, total } = this.vocabRound;
     const answered = this.vocabQuizPicked !== null;
     const isCorrect = answered && this.vocabQuizPicked === correctIdx;
 
@@ -646,7 +645,7 @@ export class LanguageView {
         ${modeTabs}
         <div class="al-panel al-quiz-card">
           <div class="al-card-head">
-            <span class="al-mono-pill">Quiz de significado · ${(this.vocabQuizCursor % pool.length) + 1} / ${pool.length}</span>
+            <span class="al-mono-pill">Quiz de significado · ${pos} / ${total}</span>
             ${item.replaces && diff === 'basico' ? `<span class="al-muted">Pista: reemplaza «${esc(item.replaces)}»</span>` : ''}
           </div>
           <h2 class="al-vocab-word">¿Qué significa «${esc(item.word)}»?</h2>
@@ -657,7 +656,7 @@ export class LanguageView {
             <div class="al-rule-box ${isCorrect ? 'is-ok' : 'is-warn'}">
               <strong>${isCorrect ? `Exacto. «${esc(item.word)}» marcada como dominada.` : `Significado correcto de «${esc(item.word)}»: ${esc(item.meaning)}`}</strong>
               <p><strong>Ejemplo:</strong> «${esc(item.example)}»</p>
-              <button type="button" class="al-btn al-btn-primary" id="al-vquiz-next">Siguiente palabra</button>
+              <button type="button" class="al-btn al-btn-primary" id="al-vquiz-next">Siguiente → (${pos}/${total})</button>
             </div>`
               : ''
           }
@@ -682,7 +681,7 @@ export class LanguageView {
       ${modeTabs}
       <div class="al-panel al-quiz-card">
         <div class="al-card-head">
-          <span class="al-mono-pill">Completar frase · ${(this.vocabQuizCursor % pool.length) + 1} / ${pool.length}</span>
+          <span class="al-mono-pill">Completar frase · ${pos} / ${total}</span>
           ${diff !== 'avanzado' ? `<span class="al-muted">Sentido: ${esc(item.meaning)}</span>` : '<span class="al-muted">Elige la palabra precisa según el contexto.</span>'}
         </div>
         <p class="al-quiz-sentence">${clozeHtml}</p>
@@ -694,7 +693,7 @@ export class LanguageView {
             <strong>${isCorrect ? `Correcto. «${esc(item.word)}» registrada como dominada.` : `La palabra exacta es «${esc(item.word)}».`}</strong>
             <p><strong>Oración completa:</strong> «${esc(item.example)}»</p>
             <p>${esc(item.meaning)}</p>
-            <button type="button" class="al-btn al-btn-primary" id="al-vquiz-next">Siguiente frase</button>
+            <button type="button" class="al-btn al-btn-primary" id="al-vquiz-next">Siguiente → (${pos}/${total})</button>
           </div>`
             : ''
         }
@@ -704,12 +703,13 @@ export class LanguageView {
 
   private renderDictHtml(): string {
     const saved = lifeStore.get().savedWords;
+    const glossary = paginate('lang-glossary', saved, this.glossaryPage, 8);
     return `
       <div class="al-two-col">
         <div class="al-panel">
           <h2>Consultar en Wikcionario (En vivo)</h2>
           <form class="al-search-form" id="al-lang-dict-form">
-            <input type="text" id="al-lang-dict-input" value="${esc(this.dictQuery)}" placeholder="Ej. elocuencia, resiliencia, procrastinar..." />
+            <input type="text" id="al-lang-dict-input" value="${esc(this.dictQuery)}" placeholder="Ej.: elocuencia, resiliencia, procrastinar" />
             <button type="submit" class="al-btn al-btn-primary">${Icons.search(15)}<span>Buscar</span></button>
           </form>
           <div class="al-dict-box">
@@ -729,7 +729,7 @@ export class LanguageView {
             saved.length === 0
               ? '<p class="al-muted">Aún no guardaste palabras. Añádelas desde las tarjetas de vocabulario o el buscador.</p>'
               : `<div class="al-glossary-list">
-                  ${saved
+                  ${glossary.items
                     .map(
                       (s) => `
                     <div class="al-glossary-item">
@@ -741,7 +741,7 @@ export class LanguageView {
                     </div>`
                     )
                     .join('')}
-                </div>`
+                </div>${glossary.nav}`
           }
         </div>
       </div>
@@ -797,33 +797,45 @@ export class LanguageView {
 
     container.querySelectorAll<HTMLButtonElement>('[data-opt]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const round = this.orthoRound;
+        if (!round || this.orthoPicked !== null) return;
         const idx = parseInt(btn.dataset.opt!, 10);
+        const ok = idx === round.item.q.correctIndex;
         this.orthoPicked = idx;
-        const pool =
-          lProg.orthoMode === 'repaso_fallos'
-            ? this.getMissedPool(lProg.topic)
-            : this.getPracticePool(lProg.topic, diff);
-        const cursor =
-          lProg.orthoMode === 'repaso_fallos'
-            ? this.missedCursor
-            : lifeStore.get().modulePrefs.language.orthoIdx;
-        const item = pool[cursor % Math.max(1, pool.length)];
-        if (item) {
-          lifeStore.recordOrthoResult(item.q.id, idx === item.q.correctIndex);
-        }
+        lifeStore.recordOrthoResult(round.item.q.id, ok);
         this.render(container);
+        announce(ok ? 'Correcto' : 'Incorrecto: revisa la regla');
       });
     });
 
     container.querySelector('#al-ortho-next')?.addEventListener('click', () => {
       if (lProg.orthoMode === 'repaso_fallos') {
-        this.missedCursor += 1;
+        // Un acierto saca el ítem de la cola: el siguiente ya ocupa su posición.
+        if (this.orthoPicked !== this.orthoRound?.item.q.correctIndex) this.missedCursor += 1;
       } else {
         const orthoIdx = lifeStore.get().modulePrefs.language.orthoIdx;
         lifeStore.updateModulePrefs('language', { orthoIdx: orthoIdx + 1 });
       }
       this.orthoPicked = null;
       this.showHint = false;
+      this.render(container);
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-lang-shuffle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.reshuffles += 1;
+        this.orthoPicked = null;
+        this.vocabQuizPicked = null;
+        this.showHint = false;
+        this.missedCursor = 0;
+        this.vocabQuizCursor = 0;
+        lifeStore.updateModulePrefs('language', { orthoIdx: 0, vocabIdx: 0 });
+        this.render(container);
+      });
+    });
+
+    bindPagination(container, 'lang-glossary', (page) => {
+      this.glossaryPage = page;
       this.render(container);
     });
 
@@ -922,17 +934,17 @@ export class LanguageView {
 
     container.querySelectorAll<HTMLButtonElement>('[data-vquiz-opt]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const round = this.vocabRound;
+        if (!round || this.vocabQuizPicked !== null) return;
         const idx = parseInt(btn.dataset.vquizOpt!, 10);
         this.vocabQuizPicked = idx;
-        const pool = this.getVocabPool(diff);
-        const item = pool[this.vocabQuizCursor % pool.length];
-        const { correctIdx } = this.getVocabChoices(item, this.vocabQuizCursor + 7);
-        if (idx === correctIdx) {
-          lifeStore.recordVocabMastered(item.word);
+        if (idx === round.correctIdx) {
+          lifeStore.recordVocabMastered(round.item.word);
         } else {
           lifeStore.markHabit('language');
         }
         this.render(container);
+        announce(idx === round.correctIdx ? 'Correcto' : 'Incorrecto: revisa el significado');
       });
     });
 
@@ -972,8 +984,10 @@ export class LanguageView {
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-del-word]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        lifeStore.removeWord(btn.dataset.delWord!);
+      btn.addEventListener('click', async () => {
+        const word = btn.dataset.delWord!;
+        if (!(await confirmDanger('Quitar del glosario', `«${word}» saldrá de tu glosario.`, 'Quitar'))) return;
+        lifeStore.removeWord(word);
         this.render(container);
       });
     });

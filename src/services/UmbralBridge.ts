@@ -1,5 +1,6 @@
 import { directoryStore } from '../state/DirectoryStore.ts';
 import { lifeStore } from '../state/LifeStore.ts';
+import { safeStorageSetItem } from './ErrorLog.ts';
 import type { EcoAppId } from '../types.ts';
 
 export interface UmbralClassItem {
@@ -85,16 +86,39 @@ function isPrivateIp(host: string): boolean {
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
 }
 
+/** Valida que una URL externa use exclusivamente protocolo http: o https: (TRA-01 / LIF-24). */
+export function sanitizeHttpUrl(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
 export function resolveEcoUrl(
   app: EcoAppId,
-  opts: { hash?: string; carryTheme?: boolean } = {}
+  opts: { hash?: string; ver?: string; sos?: boolean; carryTheme?: boolean } = {}
 ): string {
   const cleanHash = opts.hash ? `#${opts.hash.replace(/^#/, '')}` : '';
   const carryTheme = opts.carryTheme !== false;
   const ecoTheme = lifeStore.get().theme === 'night' ? 'dark' : 'light';
 
+  const appendParams = (base: string, includeTheme: boolean): string => {
+    const qs: string[] = [];
+    if (opts.ver) qs.push(`ver=${encodeURIComponent(opts.ver)}`);
+    if (opts.sos) qs.push('sos=1');
+    if (includeTheme && carryTheme) qs.push(`eco_theme=${ecoTheme}`);
+    if (qs.length === 0) return base;
+    return `${base}${base.includes('?') ? '&' : '?'}${qs.join('&')}`;
+  };
+
   const customUrls = directoryStore.get().companionUrls;
-  const custom =
+  const customRaw =
     app === 'atelier'
       ? customUrls.atelier?.trim()
       : app === 'unumbral'
@@ -102,54 +126,38 @@ export function resolveEcoUrl(
         : app === 'arena'
           ? customUrls.arena?.trim()
           : '';
+  const custom = sanitizeHttpUrl(customRaw);
 
   if (custom) {
-    let base = `${custom.replace(/#.*$/, '').replace(/\/?$/, '/')}`;
-    try {
-      if (carryTheme) {
-        const targetOrigin = new URL(base, window.location.href).origin;
-        if (targetOrigin !== window.location.origin) {
-          base = `${base}${base.includes('?') ? '&' : '?'}eco_theme=${ecoTheme}`;
-        }
-      }
-    } catch {
-      // Ignore URL parse error
-    }
-    return `${base}${cleanHash}`;
+    const base = `${custom.replace(/#.*$/, '').replace(/\/?$/, '/')}`;
+    return `${appendParams(base, true)}${cleanHash}`;
   }
 
-  const host = window.location.hostname;
-  const port = window.location.port ?? '';
-  const protocol = window.location.protocol || 'http:';
-  const isCapacitor = Boolean((window as { Capacitor?: unknown }).Capacitor);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const port = typeof window !== 'undefined' ? (window.location.port ?? '') : '';
+  const protocol = typeof window !== 'undefined' ? (window.location.protocol || 'http:') : 'https:';
+  const isCapacitor = typeof window !== 'undefined' && Boolean((window as { Capacitor?: unknown }).Capacitor);
 
   const route = ECO_APP_PATH[app];
   const appPort = ECO_APP_PORT[app];
 
   let base = '';
-  let crossOrigin = false;
 
   if (isCapacitor || (host === 'localhost' && port === '')) {
     base = `https://tpdeax.github.io${route}`;
-    crossOrigin = true;
   } else if (host.endsWith('github.io')) {
     base = `..${route}`;
-    crossOrigin = false;
   } else if (
     port !== '' &&
     (host === 'localhost' || host === '127.0.0.1' || isPrivateIp(host))
   ) {
     base = `${protocol}//${host}:${appPort}/`;
-    crossOrigin = String(appPort) !== String(port);
   } else {
     base = `https://tpdeax.github.io${route}`;
-    crossOrigin = true;
   }
 
-  if (crossOrigin && carryTheme) {
-    base = `${base}${base.includes('?') ? '&' : '?'}eco_theme=${ecoTheme}`;
-  }
-  return `${base}${cleanHash}`;
+  // Propaga `?eco_theme=` en todos los saltos del ecosistema para evitar pérdidas/reversiones de tema (TRA-22).
+  return `${appendParams(base, app !== 'atelier')}${cleanHash}`;
 }
 
 export function resolveCompanionUrl(
@@ -216,31 +224,48 @@ function isSameDay(diaVal: string | number | undefined, jsDay: number): boolean 
   return clean === target || clean.startsWith(target.slice(0, 3));
 }
 
-function computeSnapshot(
+export function computeUmbralSnapshot(
   clases: UmbralClassItem[],
   tareas: UmbralTaskItem[],
   coursesCount: number,
   source: UmbralSnapshot['source'],
-  updatedAt = Date.now()
+  updatedAt = Date.now(),
+  now = new Date()
 ): UmbralSnapshot {
-  const jsDay = new Date().getDay();
-  const todayClasses = clases
+  const jsDay = now.getDay();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  const rawClasses = clases
     .filter((c) => isSameDay(c.dia_semana, jsDay))
     .map((c) => ({
       start: parseMinutes(c.hora_inicio),
       end: parseMinutes(c.hora_fin),
     }))
     .filter((c) => c.start >= 0 && c.end > c.start)
-    .sort((a, b) => a.start - b.start);
+    .sort((a, b) => a.start - b.start || a.end - b.end);
 
+  // Fusionar intervalos solapados antes de calcular huecos libres (LIF-41).
+  const mergedClasses: { start: number; end: number }[] = [];
+  for (const cls of rawClasses) {
+    const prev = mergedClasses[mergedClasses.length - 1];
+    if (prev && cls.start <= prev.end) {
+      prev.end = Math.max(prev.end, cls.end);
+    } else {
+      mergedClasses.push({ start: cls.start, end: cls.end });
+    }
+  }
+
+  // Filtrar huecos ya pasados según la hora local actual (LIF-08).
   const freeGaps: UmbralFreeGap[] = [];
-  for (let i = 0; i < todayClasses.length - 1; i++) {
-    const gapStart = todayClasses[i].end;
-    const gapEnd = todayClasses[i + 1].start;
-    const dur = gapEnd - gapStart;
+  for (let i = 0; i < mergedClasses.length - 1; i++) {
+    const gapStart = mergedClasses[i].end;
+    const gapEnd = mergedClasses[i + 1].start;
+    if (gapEnd <= nowMin) continue;
+    const effectiveStart = Math.max(gapStart, nowMin);
+    const dur = gapEnd - effectiveStart;
     if (dur >= 30) {
       freeGaps.push({
-        inicioLabel: format12h(gapStart),
+        inicioLabel: format12h(effectiveStart),
         finLabel: format12h(gapEnd),
         duracionMin: dur,
       });
@@ -256,12 +281,32 @@ function computeSnapshot(
   return {
     source,
     updatedAt,
-    todayClassesCount: todayClasses.length,
+    todayClassesCount: rawClasses.length,
     coursesCount,
     freeGaps,
     criticalTasks: critical,
     pendingCount: pending.length,
   };
+}
+
+let memoryRemoteUmbral: {
+  clases: UmbralClassItem[];
+  tareas: UmbralTaskItem[];
+  cursos: unknown[];
+  updatedAt: number;
+} | null = null;
+let memoryRemoteArena: unknown = null;
+
+async function hasLocalUmbralDb(): Promise<boolean> {
+  try {
+    if (typeof indexedDB !== 'undefined' && 'databases' in indexedDB) {
+      const dbs = await indexedDB.databases();
+      return dbs.some((d) => d.name === 'UmbralDB');
+    }
+  } catch {
+    // Ignore
+  }
+  return false;
 }
 
 async function readStore(db: IDBDatabase, storeName: string): Promise<unknown[]> {
@@ -280,30 +325,68 @@ async function readStore(db: IDBDatabase, storeName: string): Promise<unknown[]>
 
 export function cacheRemoteUmbralBackup(payload: unknown, updatedAt = Date.now()): void {
   if (!payload || typeof payload !== 'object') return;
-  try {
-    localStorage.setItem(
-      SNAPSHOT_KEY,
-      JSON.stringify({ ...(payload as Record<string, unknown>), _source: 'supabase', _updatedAt: updatedAt })
-    );
-  } catch {
-    // Ignore storage error
-  }
+  const p = payload as { clases?: UmbralClassItem[]; tareas?: UmbralTaskItem[]; cursos?: unknown[] };
+  memoryRemoteUmbral = {
+    clases: Array.isArray(p.clases) ? p.clases : [],
+    tareas: Array.isArray(p.tareas) ? p.tareas : [],
+    cursos: Array.isArray(p.cursos) ? p.cursos : [],
+    updatedAt,
+  };
+  // Evita duplicar UmbralDB en el localStorage compartido de 5 MB si ya vive en este mismo origen (TRA-26).
+  void hasLocalUmbralDb().then((existsLocal) => {
+    if (existsLocal) {
+      try {
+        localStorage.removeItem(SNAPSHOT_KEY);
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    const slim = {
+      clases: memoryRemoteUmbral?.clases ?? [],
+      tareas: (memoryRemoteUmbral?.tareas ?? []).filter((t) => !t.completada).slice(0, 60),
+      cursosCount: memoryRemoteUmbral?.cursos.length ?? 0,
+      _source: 'supabase',
+      _updatedAt: updatedAt,
+    };
+    safeStorageSetItem(SNAPSHOT_KEY, JSON.stringify(slim), 'UmbralBridge.cacheRemoteUmbral');
+  });
 }
 
 export function cacheRemoteArenaProfile(payload: unknown): void {
   if (!payload || typeof payload !== 'object') return;
+  memoryRemoteArena = payload;
+  // Si OMNI ARENA ya guarda su perfil nativo en este origen, no lo duplicamos en localStorage (TRA-26).
   try {
-    localStorage.setItem(ARENA_CLOUD_CACHE_KEY, JSON.stringify(payload));
+    if (localStorage.getItem(ARENA_LOCAL_KEY)) {
+      localStorage.removeItem(ARENA_CLOUD_CACHE_KEY);
+      return;
+    }
   } catch {
-    // Ignore storage error
+    // Ignore
   }
+  const p = payload as {
+    level?: number;
+    xp?: number;
+    dailyStreak?: number;
+    ratings?: Record<string, number>;
+    playCounts?: Record<string, number>;
+  };
+  const slim = {
+    level: p.level ?? 1,
+    xp: p.xp ?? 0,
+    dailyStreak: p.dailyStreak ?? 0,
+    ratings: p.ratings ?? {},
+    playCounts: p.playCounts ?? {},
+  };
+  safeStorageSetItem(ARENA_CLOUD_CACHE_KEY, JSON.stringify(slim), 'UmbralBridge.cacheRemoteArena');
 }
 
 export function loadArenaSnapshot(): ArenaSnapshot {
-  const tryParse = (raw: string | null, source: 'local' | 'supabase'): ArenaSnapshot | null => {
+  const tryParse = (raw: unknown, source: 'local' | 'supabase'): ArenaSnapshot | null => {
     if (!raw) return null;
     try {
-      const p = JSON.parse(raw) as {
+      const p = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
         level?: number;
         xp?: number;
         dailyStreak?: number;
@@ -331,6 +414,7 @@ export function loadArenaSnapshot(): ArenaSnapshot {
 
   return (
     tryParse(localStorage.getItem(ARENA_LOCAL_KEY), 'local') ??
+    tryParse(memoryRemoteArena, 'supabase') ??
     tryParse(localStorage.getItem(ARENA_CLOUD_CACHE_KEY), 'supabase') ?? {
       source: 'none',
       level: 1,
@@ -345,7 +429,7 @@ export function loadArenaSnapshot(): ArenaSnapshot {
 export async function loadUmbralSnapshot(): Promise<UmbralSnapshot> {
   // 1. Live IndexedDB UmbralDB on shared origin
   try {
-    if ('databases' in indexedDB) {
+    if (typeof indexedDB !== 'undefined' && 'databases' in indexedDB) {
       const dbs = await indexedDB.databases();
       const hasUmbral = dbs.some((d) => d.name === 'UmbralDB');
       if (hasUmbral) {
@@ -362,7 +446,7 @@ export async function loadUmbralSnapshot(): Promise<UmbralSnapshot> {
           ]);
           db.close();
           if (clases.length > 0 || tareas.length > 0 || cursos.length > 0) {
-            return computeSnapshot(
+            return computeUmbralSnapshot(
               clases as UmbralClassItem[],
               tareas as UmbralTaskItem[],
               cursos.length,
@@ -376,7 +460,18 @@ export async function loadUmbralSnapshot(): Promise<UmbralSnapshot> {
     // Fallback to Supabase/JSON snapshot
   }
 
-  // 2. Supabase-synced or manually imported JSON snapshot
+  // 2. In-memory Supabase snapshot (sin duplicar en localStorage)
+  if (memoryRemoteUmbral) {
+    return computeUmbralSnapshot(
+      memoryRemoteUmbral.clases,
+      memoryRemoteUmbral.tareas,
+      memoryRemoteUmbral.cursos.length,
+      'supabase',
+      memoryRemoteUmbral.updatedAt
+    );
+  }
+
+  // 3. Supabase-synced or manually imported JSON snapshot
   try {
     const raw = localStorage.getItem(SNAPSHOT_KEY);
     if (raw) {
@@ -384,13 +479,14 @@ export async function loadUmbralSnapshot(): Promise<UmbralSnapshot> {
         clases?: UmbralClassItem[];
         tareas?: UmbralTaskItem[];
         cursos?: unknown[];
+        cursosCount?: number;
         _source?: 'supabase' | 'json';
         _updatedAt?: number;
       };
-      return computeSnapshot(
+      return computeUmbralSnapshot(
         parsed.clases ?? [],
         parsed.tareas ?? [],
-        Array.isArray(parsed.cursos) ? parsed.cursos.length : 0,
+        Array.isArray(parsed.cursos) ? parsed.cursos.length : Number(parsed.cursosCount) || 0,
         parsed._source === 'supabase' ? 'supabase' : 'json',
         parsed._updatedAt || Date.now()
       );
@@ -441,9 +537,10 @@ export function importUmbralBackupJson(rawText: string): UmbralSnapshot {
   const clases = parsed.clases ?? parsed.data?.clases ?? [];
   const tareas = parsed.tareas ?? parsed.data?.tareas ?? [];
   const cursos = parsed.cursos ?? parsed.data?.cursos ?? [];
-  localStorage.setItem(
+  safeStorageSetItem(
     SNAPSHOT_KEY,
-    JSON.stringify({ clases, tareas, cursos, _source: 'json', _updatedAt: Date.now() })
+    JSON.stringify({ clases, tareas, cursos, _source: 'json', _updatedAt: Date.now() }),
+    'UmbralBridge.importJson'
   );
-  return computeSnapshot(clases, tareas, cursos.length, 'json');
+  return computeUmbralSnapshot(clases, tareas, cursos.length, 'json');
 }

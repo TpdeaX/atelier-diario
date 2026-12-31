@@ -1,4 +1,5 @@
 import { accessToken, getSession } from './cloudSession.ts';
+import { safeStorageSetItem } from './ErrorLog.ts';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { CloudSyncConfig, EcosystemScope, NotebookDoc } from '../types.ts';
 
@@ -8,9 +9,11 @@ export const SUPABASE_SETUP_SQL = `-- ==========================================
 -- Ecosistema OMNI (Directorio, Atelier Diario, UNUmbral, OMNI ARENA)
 -- Acceso solo para tu usuario. Se puede ejecutar las veces que haga falta.
 --
--- ANTES: Supabase -> Authentication -> Users -> Add user -> Create new user
---        (tu correo y una contraseña, con "Auto Confirm User" marcado)
---        e inicia sesión con él en tus apps.
+-- ANTES: 1) Supabase -> Authentication -> Users -> Add user -> Create new user
+--           (tu correo y una contraseña, con "Auto Confirm User" marcado).
+--        2) Supabase -> Authentication -> Providers / Sign In -> DESACTIVA
+--           "Allow new users to sign up" para que nadie más pueda registrarse.
+--        3) Inicia sesión con tu usuario en tus apps.
 -- DESPUÉS: pega todo esto en SQL Editor -> New query -> Run.
 -- =====================================================================
 
@@ -119,7 +122,7 @@ export function classifyCloudError(err: unknown): string {
     return 'Faltan las tablas en Supabase: copia el SQL desde la pestaña SQL, pégalo en SQL Editor y pulsa Run.';
   }
   if (/invalid api key|jwt|apikey|unauthorized|\b401\b/i.test(msg)) {
-    return 'Supabase no aceptó la llave pública. Revísala en Conexión; tus datos siguen en este dispositivo.';
+    return 'Tu sesión venció o Supabase no aceptó la llave pública. Vuelve a iniciar sesión y revisa Conexión; tus datos siguen en este dispositivo.';
   }
   if (/row-level security|permission denied|\b403\b/i.test(msg)) {
     return 'Supabase no dio permiso: inicia sesión en Conexión. Tus datos siguen en este dispositivo.';
@@ -252,7 +255,7 @@ class CloudSyncService {
       spaceCode: next.spaceCode.trim().toLowerCase() || 'mi-espacio',
       autoSync: next.autoSync,
     };
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(this.config));
+    safeStorageSetItem(CONFIG_KEY, JSON.stringify(this.config), 'CloudSync.saveConfig');
     this.disconnectAllRealtime();
     this.client = null;
     this.lastSyncError = '';
@@ -403,7 +406,7 @@ class CloudSyncService {
   }
 
   public markCloudChoice(): void {
-    localStorage.setItem('atelier_nube_elegida', this.config.spaceCode);
+    safeStorageSetItem('atelier_nube_elegida', this.config.spaceCode, 'CloudSync.markCloudChoice');
   }
 
   public async pushScope<T>(scope: EcosystemScope, payload: T, updatedAt = Date.now()): Promise<boolean> {
@@ -484,7 +487,7 @@ class CloudSyncService {
 
   public async pushNotebook(doc: NotebookDoc): Promise<boolean> {
     const client = this.ensureClient();
-    if (!client || !this.config.autoSync) return false;
+    if (!client || !this.config.autoSync || this.needsCloudChoice()) return false;
     const row: RemoteDocRow = {
       space_code: this.config.spaceCode,
       id: doc.id,
@@ -510,19 +513,28 @@ class CloudSyncService {
     return true;
   }
 
-  public async deleteRemoteNotebook(id: string): Promise<void> {
+  public async deleteRemotePdf(storagePath: string): Promise<void> {
     const client = this.ensureClient();
-    if (!client || !this.config.autoSync) return;
+    if (!client || !storagePath || this.needsCloudChoice()) return;
+    await client.storage.from('atelier-pdfs').remove([storagePath]).catch(() => {});
+  }
+
+  public async deleteRemoteNotebook(id: string, pdfStoragePath?: string): Promise<void> {
+    const client = this.ensureClient();
+    if (!client || !this.config.autoSync || this.needsCloudChoice()) return;
     await client
       .from('atelier_documents')
       .delete()
       .eq('space_code', this.config.spaceCode)
       .eq('id', id);
+    if (pdfStoragePath) {
+      await this.deleteRemotePdf(pdfStoragePath);
+    }
   }
 
   public async uploadPdf(docId: string, bytes: ArrayBuffer): Promise<string | null> {
     const client = this.ensureClient();
-    if (!client) return null;
+    if (!client || this.needsCloudChoice()) return null;
     const path = `${this.config.spaceCode}/${docId}.pdf`;
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const { error } = await client.storage.from('atelier-pdfs').upload(path, blob, {

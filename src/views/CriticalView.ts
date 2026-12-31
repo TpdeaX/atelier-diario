@@ -4,6 +4,8 @@ import { lifeStore } from '../state/LifeStore';
 import type { DecisionCriterion, DifficultyLevel } from '../types';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner, type SectionTutorialSpec } from '../ui/TutorialBanner';
+import { announce, confirmDanger, showToast } from '../ui/CustomControls';
+import { daySeed, shuffleBySeed } from '../ui/shuffle';
 
 const CRIT_TUTORIALS: Record<'casos' | 'matriz' | 'repaso', Omit<SectionTutorialSpec, 'id' | 'moduleName'>> = {
   casos: {
@@ -54,6 +56,9 @@ function esc(raw: string): string {
 
 export class CriticalView {
   private pickedIdx: number | null = null;
+  /** Caso ya respondido: se mantiene en pantalla hasta «Siguiente →» aunque salga de la cola (LIF-22). */
+  private frozen: { item: CriticalCase; total: number; idx: number } | null = null;
+  private reshuffles = 0;
   private matrixTitle = DECISION_TEMPLATES[0].title;
   private optionA = DECISION_TEMPLATES[0].options[0];
   private optionB = DECISION_TEMPLATES[0].options[1];
@@ -61,11 +66,14 @@ export class CriticalView {
 
   private getPool(tab: 'casos' | 'matriz' | 'repaso', diff: DifficultyLevel): CriticalCase[] {
     const prog = lifeStore.get().progress.critical;
-    if (tab === 'repaso') {
-      return CRITICAL_CASES.filter((c) => prog.missedIds.includes(c.id));
-    }
     const byDiff = CRITICAL_CASES.filter((c) => c.difficulty === diff);
-    return byDiff.length > 0 ? byDiff : CRITICAL_CASES;
+    const base =
+      tab === 'repaso'
+        ? CRITICAL_CASES.filter((c) => prog.missedIds.includes(c.id))
+        : byDiff.length > 0
+          ? byDiff
+          : CRITICAL_CASES;
+    return shuffleBySeed(base, daySeed(this.reshuffles), (c) => c.id);
   }
 
   public render(container: HTMLElement): void {
@@ -123,17 +131,32 @@ export class CriticalView {
           ...CRIT_TUTORIALS[tab],
         })}
 
-        ${tab === 'matriz' ? this.renderMatrixHtml() : this.renderCaseHtml(activeCase, pool.length, prog.caseIdx)}
+        ${
+          tab === 'matriz'
+            ? this.renderMatrixHtml()
+            : this.frozen
+              ? this.renderCaseHtml(this.frozen.item, this.frozen.total, this.frozen.idx)
+              : this.renderCaseHtml(activeCase, pool.length, prog.caseIdx)
+        }
       </div>
     `;
 
     this.bindEvents(container, activeCase, pool.length);
     bindDidacticBar(container, 'critical', () => {
-      this.pickedIdx = null;
+      this.resetAnswer();
       lifeStore.updateProgress('critical', { caseIdx: 0 });
       this.render(container);
     });
     bindTutorialBanners(container);
+  }
+
+  private resetAnswer(): void {
+    this.pickedIdx = null;
+    this.frozen = null;
+  }
+
+  public unmount(): void {
+    this.resetAnswer();
   }
 
   private renderCaseHtml(item: CriticalCase | null, total: number, idx: number): string {
@@ -158,7 +181,10 @@ export class CriticalView {
             <span class="al-mastery-badge">${difficultyLabel(item.difficulty)}</span>
             ${mastered ? '<span class="al-mastery-badge">Dominado</span>' : ''}
           </div>
-          <span class="al-mono-pill">Caso ${(idx % total) + 1}/${total}</span>
+          <div class="al-tool-group">
+            <span class="al-mono-pill">Caso ${(idx % total) + 1}/${total}</span>
+            <button type="button" class="al-btn al-btn-sm" id="al-crit-shuffle">Barajar</button>
+          </div>
         </div>
 
         <h2 style="margin:8px 0 6px">${esc(item.title)}</h2>
@@ -185,7 +211,7 @@ export class CriticalView {
             <p style="margin:0;font-size:0.9rem">${esc(item.explanation)}</p>
             <p class="al-muted" style="margin:0;font-size:0.86rem"><strong>Antídoto práctico:</strong> ${esc(item.antidote)}</p>
             <div class="al-tool-group" style="margin-top:6px">
-              <button type="button" class="al-btn al-btn-primary" id="al-crit-next">Siguiente caso</button>
+              <button type="button" class="al-btn al-btn-primary" id="al-crit-next">Siguiente → (${(idx % total) + 1}/${total})</button>
             </div>
           </div>`
             : ''
@@ -220,9 +246,9 @@ export class CriticalView {
         </div>
 
         <div class="al-form-grid-3" style="margin-top:10px">
-          <label><span>Decisión a evaluar</span><input type="text" id="al-dm-title" value="${esc(this.matrixTitle)}" /></label>
-          <label><span>Opción A</span><input type="text" id="al-dm-a" value="${esc(this.optionA)}" /></label>
-          <label><span>Opción B</span><input type="text" id="al-dm-b" value="${esc(this.optionB)}" /></label>
+          <label><span>Decisión a evaluar</span><input type="text" id="al-dm-title" value="${esc(this.matrixTitle)}" placeholder="Ej.: ¿Acepto la práctica preprofesional?" /></label>
+          <label><span>Opción A</span><input type="text" id="al-dm-a" value="${esc(this.optionA)}" placeholder="Ej.: Aceptar este ciclo" /></label>
+          <label><span>Opción B</span><input type="text" id="al-dm-b" value="${esc(this.optionB)}" placeholder="Ej.: Esperar al verano" /></label>
         </div>
 
         <div class="al-study-grid" style="margin-top:12px">
@@ -230,10 +256,11 @@ export class CriticalView {
             .map(
               (c, idx) => `
             <div class="al-study-card">
-              <input type="text" data-dm-cname="${idx}" value="${esc(c.name)}" aria-label="Criterio ${idx + 1}" style="font-weight:600;padding:6px 8px;border-radius:6px;border:1px solid var(--border-subtle);background:var(--bg-surface)" />
+              <input type="text" data-dm-cname="${idx}" placeholder="Ej.: Tiempo que me quita" value="${esc(c.name)}" aria-label="Criterio ${idx + 1}" style="font-weight:600;padding:6px 8px;border-radius:6px;border:1px solid var(--border-subtle);background:var(--bg-surface)" />
               <label class="al-inline-range"><span>Peso (1-5): <strong>${c.weight}</strong></span><input type="range" min="1" max="5" value="${c.weight}" data-dm-w="${idx}" /></label>
               <label class="al-inline-range"><span>${esc(this.optionA.slice(0, 18))}: <strong>${c.scoreA}/10</strong></span><input type="range" min="1" max="10" value="${c.scoreA}" data-dm-sa="${idx}" /></label>
               <label class="al-inline-range"><span>${esc(this.optionB.slice(0, 18))}: <strong>${c.scoreB}/10</strong></span><input type="range" min="1" max="10" value="${c.scoreB}" data-dm-sb="${idx}" /></label>
+              ${this.criteria.length > 1 ? `<button type="button" class="al-btn al-btn-sm" data-dm-rm="${idx}">Quitar criterio</button>` : ''}
             </div>`
             )
             .join('')}
@@ -245,9 +272,10 @@ export class CriticalView {
             <span class="al-mono-pill">A: ${totalA} pts (${pctA}%) · B: ${totalB} pts (${pctB}%)</span>
           </div>
           <div class="al-tool-group" style="margin-top:6px">
-            <button type="button" class="al-btn" id="al-dm-add-crit">${Icons.plus(14)}<span>Añadir criterio</span></button>
+            <button type="button" class="al-btn" id="al-dm-add-crit" ${this.criteria.length >= 8 ? 'disabled' : ''}>${Icons.plus(14)}<span>Añadir criterio</span></button>
             <button type="button" class="al-btn al-btn-primary" id="al-dm-save">${Icons.check(15)}<span>Guardar decisión en mi historial</span></button>
           </div>
+          ${this.criteria.length >= 8 ? '<p class="al-muted">Máximo 8 criterios: quita uno para añadir otro.</p>' : ''}
         </div>
       </section>
 
@@ -280,7 +308,7 @@ export class CriticalView {
   private bindEvents(container: HTMLElement, activeCase: CriticalCase | null, poolLen: number): void {
     container.querySelectorAll<HTMLButtonElement>('[data-ctab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.pickedIdx = null;
+        this.resetAnswer();
         lifeStore.updateProgress('critical', {
           activeTab: btn.dataset.ctab as 'casos' | 'matriz' | 'repaso',
           caseIdx: 0,
@@ -293,17 +321,38 @@ export class CriticalView {
       btn.addEventListener('click', () => {
         if (!activeCase || this.pickedIdx !== null) return;
         const pick = parseInt(btn.dataset.copt!, 10);
+        const ok = pick === activeCase.correctIndex;
         this.pickedIdx = pick;
-        lifeStore.recordCriticalResult(activeCase.id, pick === activeCase.correctIndex);
+        this.frozen = { item: activeCase, total: poolLen, idx: lifeStore.get().progress.critical.caseIdx };
+        lifeStore.recordCriticalResult(activeCase.id, ok);
         this.render(container);
+        announce(`${ok ? 'Correcto' : 'A revisar'}: ${activeCase.concept}`);
       });
     });
 
     container.querySelector('#al-crit-next')?.addEventListener('click', () => {
-      this.pickedIdx = null;
-      const cur = lifeStore.get().progress.critical.caseIdx;
-      lifeStore.updateProgress('critical', { caseIdx: poolLen > 0 ? (cur + 1) % poolLen : 0 });
+      const answeredId = this.frozen?.item.id;
+      this.resetAnswer();
+      const { caseIdx, activeTab } = lifeStore.get().progress.critical;
+      const pool = this.getPool(activeTab, lifeStore.getDifficulty('critical'));
+      // Si el caso salió de la cola, el índice actual ya apunta al siguiente.
+      const step = pool.some((c) => c.id === answeredId) ? 1 : 0;
+      lifeStore.updateProgress('critical', { caseIdx: pool.length > 0 ? (caseIdx + step) % pool.length : 0 });
       this.render(container);
+    });
+
+    container.querySelector('#al-crit-shuffle')?.addEventListener('click', () => {
+      this.reshuffles += 1;
+      this.resetAnswer();
+      lifeStore.updateProgress('critical', { caseIdx: 0 });
+      this.render(container);
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-dm-rm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.criteria.splice(parseInt(btn.dataset.dmRm!, 10), 1);
+        this.render(container);
+      });
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-dtpl]').forEach((btn) => {
@@ -377,9 +426,11 @@ export class CriticalView {
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-dm-del]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        if (!(await confirmDanger('Eliminar decisión', 'Se borra esta decisión guardada. No se puede deshacer.'))) return;
         lifeStore.deleteDecisionMatrix(btn.dataset.dmDel!);
         this.render(container);
+        showToast('Decisión eliminada.');
       });
     });
   }

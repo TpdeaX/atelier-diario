@@ -8,6 +8,7 @@ import { lifeStore } from '../state/LifeStore';
 import type { DifficultyLevel, ModuleId } from '../types';
 import { bindDidacticBar, difficultyLabel, renderDidacticBar } from '../ui/DidacticBar';
 import { bindTutorialBanners, renderTutorialBanner } from '../ui/TutorialBanner';
+import { debounce } from '../ui/debounce';
 
 const CAT_LABELS: Record<'all' | LearningGuideTopic['category'], string> = {
   all: 'Todas',
@@ -36,6 +37,11 @@ export class GuidesView {
   private categoryFilter: 'all' | LearningGuideTopic['category'] = 'all';
   private onNavigate?: (next: ModuleId) => void;
   private statusMsg = '';
+  private saveQuery = debounce((searchQuery: string) => lifeStore.updateProgress('guides', { searchQuery }));
+
+  public unmount(): void {
+    this.saveQuery.flush();
+  }
 
   public render(container: HTMLElement, onNavigate?: (next: ModuleId) => void): void {
     if (onNavigate) this.onNavigate = onNavigate;
@@ -47,15 +53,10 @@ export class GuidesView {
     const doneSteps = prog.completedSteps.length;
     const q = prog.searchQuery.trim().toLowerCase();
 
-    const visibleTopics = YOUTUBE_GUIDES_BANK.filter((t) => {
-      if (this.categoryFilter !== 'all' && t.category !== this.categoryFilter) return false;
-      if (!q) return true;
-      return (
-        t.title.toLowerCase().includes(q) ||
-        t.summary.toLowerCase().includes(q) ||
-        t.stages.some((s) => s.goal.toLowerCase().includes(q))
-      );
-    });
+    // Se pintan todas las de la categoría y el buscador solo oculta: así el campo no se destruye al teclear (LIF-32).
+    const inCategory = YOUTUBE_GUIDES_BANK.filter((t) => this.categoryFilter === 'all' || t.category === this.categoryFilter);
+    const searchText = (t: LearningGuideTopic) => `${t.title} ${t.summary} ${t.stages.map((s) => s.goal).join(' ')}`.toLowerCase();
+    const visibleTopics = inCategory.filter((t) => !q || searchText(t).includes(q));
 
     const activeTopic =
       visibleTopics.find((t) => t.id === prog.selectedTopicId) ??
@@ -112,28 +113,25 @@ export class GuidesView {
               )
               .join('')}
           </div>
-          <input type="search" id="al-guides-search" class="al-filter-input" value="${esc(prog.searchQuery)}" placeholder="Buscar origami, cocina, rubik, dibujo..." />
+          <input type="search" id="al-guides-search" class="al-filter-input" value="${esc(prog.searchQuery)}" placeholder="Ej.: origami" aria-label="Buscar habilidad" />
         </div>
 
         <div class="al-guides-layout">
           <aside class="al-panel al-guides-list">
-            <h2 style="margin:0 0 8px">Habilidades (${visibleTopics.length})</h2>
+            <h2 style="margin:0 0 8px">Habilidades (<span id="al-guides-count">${visibleTopics.length}</span>)</h2>
             <div class="al-stack-list">
-              ${
-                visibleTopics.length === 0
-                  ? '<p class="al-muted">No hay rutas con ese filtro.</p>'
-                  : visibleTopics
+              <p class="al-muted" id="al-guides-empty" ${visibleTopics.length ? 'hidden' : ''}>No hay rutas con ese filtro.</p>
+              ${inCategory
                       .map((t) => {
                         const tDone = t.stages.filter((s) => prog.completedSteps.includes(s.stepKey)).length;
                         const active = t.id === activeTopic.id;
                         return `
-                          <button type="button" class="al-list-btn ${active ? 'is-active' : ''}" data-gtopic="${t.id}">
+                          <button type="button" class="al-list-btn ${active ? 'is-active' : ''}" data-gtopic="${t.id}" data-search="${esc(searchText(t))}" ${visibleTopics.includes(t) ? '' : 'hidden'}>
                             <strong>${esc(t.title)} <span class="al-mastery-badge">${tDone}/${t.stages.length}</span></strong>
                             <span>${esc(t.summary)}</span>
                           </button>`;
                       })
-                      .join('')
-              }
+                      .join('')}
             </div>
           </aside>
 
@@ -199,7 +197,7 @@ export class GuidesView {
                 <strong>Mis notas, canales favoritos o enlaces de videos (${esc(activeTopic.title)})</strong>
                 ${this.statusMsg ? `<span class="al-mastery-badge">${esc(this.statusMsg)}</span>` : ''}
               </div>
-              <textarea id="al-guides-note" class="al-inline-note" placeholder="Pega aquí tu canal favorito, video pendiente o punto en el que te quedaste...">${esc(topicNote)}</textarea>
+              <textarea id="al-guides-note" class="al-inline-note" placeholder="Ej.: canal de Proko, quedé en el minuto 12">${esc(topicNote)}</textarea>
               <div class="al-tool-group">
                 <button type="button" class="al-btn al-btn-primary al-btn-sm" id="al-guides-save-note">${Icons.check(14)}<span>Guardar nota</span></button>
               </div>
@@ -224,18 +222,21 @@ export class GuidesView {
 
     container.querySelector<HTMLInputElement>('#al-guides-search')?.addEventListener('input', (e) => {
       const val = (e.target as HTMLInputElement).value;
-      lifeStore.updateProgress('guides', { searchQuery: val });
-      this.render(container, this.onNavigate);
-      const nextInp = container.querySelector<HTMLInputElement>('#al-guides-search');
-      if (nextInp) {
-        nextInp.focus();
-        nextInp.setSelectionRange(val.length, val.length);
-      }
+      this.saveQuery(val);
+      const q = val.trim().toLowerCase();
+      let count = 0;
+      container.querySelectorAll<HTMLElement>('[data-gtopic]').forEach((el) => {
+        el.hidden = Boolean(q) && !(el.dataset.search ?? '').includes(q);
+        if (!el.hidden) count += 1;
+      });
+      container.querySelector('#al-guides-count')!.textContent = String(count);
+      container.querySelector<HTMLElement>('#al-guides-empty')!.hidden = count > 0;
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-gtopic]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.statusMsg = '';
+        this.saveQuery.flush();
         lifeStore.updateProgress('guides', { selectedTopicId: btn.dataset.gtopic! });
         this.render(container, this.onNavigate);
       });
@@ -244,8 +245,7 @@ export class GuidesView {
     container.querySelectorAll<HTMLButtonElement>('[data-gnav]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mod = btn.dataset.gnav as ModuleId;
-        if (this.onNavigate) this.onNavigate(mod);
-        else window.location.hash = `#${mod}`;
+        this.onNavigate?.(mod);
       });
     });
 

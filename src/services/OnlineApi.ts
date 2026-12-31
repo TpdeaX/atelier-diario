@@ -214,16 +214,25 @@ export function parseClevelandSearchPayload(json: unknown): DrawingReferenceItem
   return out;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<unknown> {
+const DEFAULT_FETCH_TIMEOUT_MS = 12_000;
+
+async function fetchWithTimeout(url: string, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS): Promise<Response> {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    return await fetch(url, { signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS): Promise<unknown> {
+  const res = await fetchWithTimeout(url, timeoutMs);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
 }
 
 export async function searchDrawingReferences(
@@ -290,8 +299,16 @@ function stripHtml(raw: string): string {
   return stripHtmlSafe(raw);
 }
 
-export async function fetchRandomWikiSummary(): Promise<WikiSummary> {
-  const res = await fetch('https://es.wikipedia.org/api/rest_v1/page/random/summary');
+export function fetchRandomWikiSummary(): Promise<WikiSummary> {
+  return fetchWikiSummaryPath('random/summary');
+}
+
+export function fetchWikiSummary(title: string): Promise<WikiSummary> {
+  return fetchWikiSummaryPath(`summary/${encodeURIComponent(title)}`);
+}
+
+async function fetchWikiSummaryPath(path: string): Promise<WikiSummary> {
+  const res = await fetchWithTimeout(`https://es.wikipedia.org/api/rest_v1/page/${path}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
     title: string;
@@ -313,7 +330,7 @@ export async function searchWikisource(query: string): Promise<WikisourceSearchI
   const url = `https://es.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
     q
   )}&srlimit=12&srnamespace=0&format=json&origin=*`;
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
     query?: { search?: Array<{ title: string; snippet: string }> };
@@ -605,7 +622,7 @@ export async function fetchWikisourcePage(title: string): Promise<WikisourceArti
     title + '/'
   )}&pslimit=30&format=json&origin=*`;
 
-  const [parseRes, subRes] = await Promise.all([fetch(parseUrl), fetch(subUrl)]);
+  const [parseRes, subRes] = await Promise.all([fetchWithTimeout(parseUrl), fetchWithTimeout(subUrl)]);
   if (!parseRes.ok) throw new Error(`HTTP ${parseRes.status}`);
 
   const parseData = (await parseRes.json()) as {
@@ -676,7 +693,7 @@ export async function lookupWiktionary(word: string): Promise<{
   const url = `https://es.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=true&titles=${encodeURIComponent(
     clean
   )}&format=json&origin=*`;
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
     query?: { pages?: Record<string, { extract?: string; missing?: string }> };
@@ -698,7 +715,7 @@ export async function lookupWiktionary(word: string): Promise<{
 export async function searchOpenLibrary(query: string): Promise<OpenLibraryBook[]> {
   const q = query.trim() || 'filosofia';
   const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&language=spa&limit=10&fields=key,title,author_name,first_publish_year,subject,ebook_access,public_scan_b,ia`;
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
     docs?: Array<{
@@ -794,7 +811,7 @@ export async function searchOnlineBooks(query: string): Promise<OnlineBookResult
 
   const [ws, ia] = await Promise.all([
     searchWikisource(q).catch(() => [] as WikisourceSearchItem[]),
-    fetch(iaUrl)
+    fetchWithTimeout(iaUrl)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null) as Promise<{
       response?: {
@@ -836,7 +853,7 @@ export async function searchOnlineBooks(query: string): Promise<OnlineBookResult
 
 /** Finds the main PDF file of an Internet Archive item and returns its download URL. */
 export async function resolveArchivePdfUrl(identifier: string): Promise<string | null> {
-  const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
+  const res = await fetchWithTimeout(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
   if (!res.ok) return null;
   const data = (await res.json()) as { files?: Array<{ name: string; format?: string; size?: string }> };
   const pdfs = (data.files ?? []).filter((f) => /\.pdf$/i.test(f.name) && !/_text\.pdf$/i.test(f.name));
@@ -849,7 +866,7 @@ export async function resolveArchivePdfUrl(identifier: string): Promise<string |
 /** Tries to download a PDF directly (works only if the server allows CORS). */
 export async function tryFetchPdf(url: string): Promise<ArrayBuffer | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, 30_000);
     if (!res.ok) return null;
     const buf = await res.arrayBuffer();
     const head = new Uint8Array(buf.slice(0, 5));

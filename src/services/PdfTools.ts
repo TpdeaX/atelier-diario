@@ -73,11 +73,26 @@ export async function renderPdfPageToCanvas(
   return true;
 }
 
+export function hexToRgbComponents(hex: string): [number, number, number] {
+  let clean = (hex || '').trim().replace(/^#/, '');
+  if (clean.length === 3) {
+    clean = clean
+      .split('')
+      .map((c) => c + c)
+      .join('');
+  }
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return [
+    Number.isNaN(r) ? 16 : r,
+    Number.isNaN(g) ? 33 : g,
+    Number.isNaN(b) ? 27 : b,
+  ];
+}
+
 function hexToRgb(hex: string) {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16) || 16;
-  const g = parseInt(clean.slice(2, 4), 16) || 33;
-  const b = parseInt(clean.slice(4, 6), 16) || 27;
+  const [r, g, b] = hexToRgbComponents(hex);
   return rgb(r / 255, g / 255, b / 255);
 }
 

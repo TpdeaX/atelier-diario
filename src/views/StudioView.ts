@@ -26,6 +26,7 @@ import {
   saveNotebook,
   savePdfBytes,
 } from '../services/NotebookStore';
+import { sanitizeHttpUrl } from '../services/UmbralBridge';
 import {
   fetchWikisourceFullText,
   OnlineBookResult,
@@ -166,6 +167,9 @@ export class StudioView {
   private renderOpts?: StudioRenderOpts;
 
   private booksModalOpen = false;
+  private bookBusy = false;
+  private pendingPush: NotebookDoc | null = null;
+  private warnedCloudChoice = false;
   private bookQuery = '';
   private bookStatus = '';
   private bookResults: OnlineBookResult[] = [];
@@ -238,6 +242,7 @@ export class StudioView {
       const byId = new Map<string, NotebookDoc>(this.docs.map((d) => [d.id, d]));
       for (const r of remote) {
         const local = byId.get(r.id);
+        if (this.wasDeleted(r)) continue;
         if (!local || r.updatedAt > local.updatedAt) {
           byId.set(r.id, r);
           await saveNotebook(r);
@@ -258,8 +263,39 @@ export class StudioView {
     if (changed) this.repaintWhenIdle(container);
   }
 
-  private isBusy(): boolean {
-    return Boolean(this.activeStroke || this.activeShape || this.drag || this.pendingTextPos || this.editingId);
+  public isBusy(): boolean {
+    return Boolean(
+      this.activeStroke || this.activeShape || this.drag || this.pendingTextPos || this.editingId || this.booksModalOpen
+    );
+  }
+
+  /** Borrado aquí o en otro equipo después de su última edición: no debe revivir (LIF-02). */
+  private wasDeleted(doc: NotebookDoc): boolean {
+    const deletedAt = lifeStore.getDeletedNotebooks()[doc.id];
+    return Boolean(deletedAt && deletedAt >= doc.updatedAt);
+  }
+
+  private pushToCloud(doc: NotebookDoc): void {
+    if (cloudSync.isConfigured() && cloudSync.needsCloudChoice()) {
+      if (!this.warnedCloudChoice) {
+        this.warnedCloudChoice = true;
+        showToast('Guardado solo en este equipo: abre Nube y elige qué hacer con tus datos para sincronizar.');
+      }
+      return;
+    }
+    void cloudSync.pushNotebook(doc);
+  }
+
+  private flushPush(): void {
+    window.clearTimeout(this.pushTimer);
+    const doc = this.pendingPush;
+    this.pendingPush = null;
+    if (doc) this.pushToCloud(doc);
+  }
+
+  private dropPdf(id: string): void {
+    void this.pdfCache.get(id)?.loadingTask.destroy();
+    this.pdfCache.delete(id);
   }
 
   private repaintWhenIdle(container: HTMLElement): void {
@@ -309,6 +345,7 @@ export class StudioView {
     if (!cloudSync.isConfigured()) return;
     cloudSync.subscribeRealtime(
       async (remoteDoc) => {
+        if (this.wasDeleted(remoteDoc)) return;
         const idx = this.docs.findIndex((d) => d.id === remoteDoc.id);
         const existing = idx >= 0 ? this.docs[idx] : null;
         if (!existing || remoteDoc.updatedAt > existing.updatedAt) {
@@ -325,8 +362,10 @@ export class StudioView {
       },
       async (deletedId) => {
         await deleteNotebook(deletedId);
+        this.dropPdf(deletedId);
         this.docs = this.docs.filter((d) => d.id !== deletedId);
         if (this.docs.length > 0) this.normalizeActive();
+        else await this.bootstrapLocalDocs();
         if (this.containerRef) this.repaintWhenIdle(this.containerRef);
       }
     );
@@ -680,6 +719,9 @@ export class StudioView {
     let storagePath: string | undefined;
     if (cloudSync.isConfigured()) {
       storagePath = (await cloudSync.uploadPdf(id, bytes)) ?? undefined;
+      if (!storagePath && !cloudSync.needsCloudChoice()) {
+        showToast('El PDF quedó solo en este equipo: no se pudo subir a la nube.');
+      }
     }
 
     const nb: NotebookDoc = {
@@ -697,11 +739,12 @@ export class StudioView {
     this.currentPage = 1;
     this.saveStudioPrefs();
     await saveNotebook(nb);
-    void cloudSync.pushNotebook(nb);
-    this.paintShell(container);
+    this.pushToCloud(nb);
+    if (this.containerRef === container) this.paintShell(container);
   }
 
   private renderBooksModal(): string {
+    if (!this.booksModalOpen) return '';
     const results = this.bookResults
       .map(
         (b, i) => `
@@ -712,33 +755,31 @@ export class StudioView {
           }${b.detail ? ` · ${esc(b.detail)}` : ''}</span>
           <div class="al-tool-group">
             <button type="button" class="al-btn al-btn-primary" data-book-open="${i}">Abrir en el cuaderno</button>
-            <a class="al-btn" href="${b.url}" target="_blank" rel="noopener">Ver fuente</a>
+            <a class="al-btn" href="${esc(sanitizeHttpUrl(b.url))}" target="_blank" rel="noopener noreferrer">Ver fuente</a>
           </div>
         </div>`
       )
       .join('');
     const fallback = this.bookFallbackUrl
       ? `<p class="al-muted">Internet Archive no deja que la app descargue este PDF directamente.
-           <a class="al-btn" href="${this.bookFallbackUrl}" target="_blank" rel="noopener">${Icons.download(14)}<span>Descargar PDF</span></a>
+           <a class="al-btn" href="${esc(sanitizeHttpUrl(this.bookFallbackUrl))}" target="_blank" rel="noopener noreferrer">${Icons.download(14)}<span>Descargar PDF</span></a>
            y luego súbelo con <strong>Subir PDF</strong>.</p>`
       : '';
     return `
-      <div class="al-modal-backdrop ${this.booksModalOpen ? '' : 'is-hidden'}" id="al-books-modal">
-        <div class="al-modal-dialog al-panel">
+      <dialog class="al-eco-dialog al-panel" id="al-books-modal" aria-labelledby="al-books-title">
           <div class="al-card-head">
-            <h2>Buscar libro en línea</h2>
-            <button type="button" class="al-icon-btn" id="al-books-close">×</button>
+            <h2 id="al-books-title">Buscar libro en línea</h2>
+            <button type="button" class="al-icon-btn" id="al-books-close" aria-label="Cerrar">×</button>
           </div>
           <p class="al-muted">Libros gratuitos y legales: <strong>Wikisource</strong> (clásicos en español, se convierten en PDF para subrayar) e <strong>Internet Archive</strong> (PDF escaneados de dominio público).</p>
           <form class="al-search-form" id="al-books-form">
-            <input type="search" id="al-books-q" value="${esc(this.bookQuery)}" placeholder="Ej. Don Quijote, Bécquer, Lazarillo..." />
+            <input type="search" id="al-books-q" value="${esc(this.bookQuery)}" placeholder="Ej.: Don Quijote, Bécquer, Lazarillo" />
             <button type="submit" class="al-btn al-btn-primary">${Icons.search(15)}<span>Buscar</span></button>
           </form>
           <p class="al-muted" id="al-books-status">${esc(this.bookStatus)}</p>
           ${fallback}
           <div class="al-results-list al-books-results">${results}</div>
-        </div>
-      </div>`;
+      </dialog>`;
   }
 
   private bindBookSearch(container: HTMLElement): void {
@@ -747,10 +788,18 @@ export class StudioView {
       this.paintShell(container);
       container.querySelector<HTMLInputElement>('#al-books-q')?.focus();
     });
-    container.querySelector('#al-books-close')?.addEventListener('click', () => {
+    const close = () => {
+      if (this.bookBusy) return;
       this.booksModalOpen = false;
       this.paintShell(container);
+    };
+    const dialog = container.querySelector<HTMLDialogElement>('#al-books-modal');
+    if (dialog?.isConnected) dialog.showModal();
+    dialog?.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close();
     });
+    container.querySelector('#al-books-close')?.addEventListener('click', close);
     container.querySelector('#al-books-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       this.bookQuery = container.querySelector<HTMLInputElement>('#al-books-q')!.value.trim();
@@ -776,7 +825,8 @@ export class StudioView {
 
   private async openOnlineBook(index: number, container: HTMLElement): Promise<void> {
     const book = this.bookResults[index];
-    if (!book) return;
+    if (!book || this.bookBusy) return;
+    this.bookBusy = true;
     container.querySelectorAll<HTMLButtonElement>('[data-book-open]').forEach((b) => (b.disabled = true));
     this.bookFallbackUrl = '';
     try {
@@ -822,6 +872,8 @@ export class StudioView {
     } catch {
       this.setBookStatus(container, 'No se pudo abrir el libro (revisa tu conexión).');
       this.paintShell(container);
+    } finally {
+      this.bookBusy = false;
     }
   }
 
@@ -1094,10 +1146,10 @@ export class StudioView {
     doc.updatedAt = Date.now();
     lifeStore.markHabit('studio');
     void saveNotebook(doc);
+    if (this.pendingPush && this.pendingPush.id !== doc.id) this.flushPush();
     window.clearTimeout(this.pushTimer);
-    this.pushTimer = window.setTimeout(() => {
-      void cloudSync.pushNotebook(doc);
-    }, 350);
+    this.pendingPush = doc;
+    this.pushTimer = window.setTimeout(() => this.flushPush(), 350);
   }
 
   private deleteSelected(container: HTMLElement): void {
@@ -1320,15 +1372,19 @@ export class StudioView {
 
     container.querySelector('#al-export-pdf')?.addEventListener('click', async () => {
       const doc = this.activeDoc();
-      const base = doc.kind === 'pdf' ? await getPdfBytes(doc.id) : null;
-      const outBytes = await exportAnnotatedPdf(base, doc);
-      const blob = new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${doc.title.replace(/[^a-z0-9_-]+/gi, '_')}-anotado.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const base = doc.kind === 'pdf' ? await getPdfBytes(doc.id) : null;
+        const outBytes = await exportAnnotatedPdf(base, doc);
+        const blob = new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${doc.title.replace(/[^a-z0-9_-]+/gi, '_')}-anotado.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch {
+        showToast('No se pudo exportar el PDF. Inténtalo de nuevo.');
+      }
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-doc-id]').forEach((btn) => {
@@ -1351,9 +1407,21 @@ export class StudioView {
           actions: [{ value: 'ok', label: 'Eliminar', danger: true }],
         });
         if (!ok) return;
+        if (this.pendingPush?.id === id) {
+          window.clearTimeout(this.pushTimer);
+          this.pendingPush = null;
+        }
         await deleteNotebook(id);
-        void cloudSync.deleteRemoteNotebook(id);
+        lifeStore.recordDeletedNotebook(id);
+        this.dropPdf(id);
+        if (cloudSync.isConfigured() && cloudSync.needsCloudChoice()) {
+          showToast('Borrado en este equipo. Abre Nube y elige qué hacer para que también se borre allí.');
+        } else {
+          const fallbackPath = target?.kind === 'pdf' ? `${cloudSync.getConfig().spaceCode}/${id}.pdf` : undefined;
+          void cloudSync.deleteRemoteNotebook(id, target?.pdfStoragePath ?? fallbackPath);
+        }
         this.docs = this.docs.filter((d) => d.id !== id);
+        if (this.docs.length === 0) await this.bootstrapLocalDocs();
         if (this.activeId === id && this.docs.length > 0) {
           this.activeId = this.docs[0].id;
           this.currentPage = 1;
@@ -1379,15 +1447,20 @@ export class StudioView {
       this.currentPage = 1;
       this.saveStudioPrefs();
       await saveNotebook(nb);
-      void cloudSync.pushNotebook(nb);
+      this.pushToCloud(nb);
       this.paintShell(container);
     });
 
     container.querySelector<HTMLInputElement>('#al-pdf-upload')?.addEventListener('change', async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
+      const input = e.target as HTMLInputElement;
+      const file = input.files?.[0];
       if (!file) return;
-      const bytes = await file.arrayBuffer();
-      await this.importPdfBytes(bytes, file.name.replace(/\.pdf$/i, ''), container);
+      try {
+        await this.importPdfBytes(await file.arrayBuffer(), file.name.replace(/\.pdf$/i, ''), container);
+      } catch {
+        input.value = '';
+        showToast('No se pudo abrir el PDF. Comprueba que no esté dañado ni protegido con clave.');
+      }
     });
 
     this.bindBookSearch(container);
@@ -1633,6 +1706,9 @@ export class StudioView {
 
   public unmount(): void {
     this.layerSeq += 1;
+    this.flushPush();
+    this.booksModalOpen = false;
+    [...this.pdfCache.keys()].forEach((id) => this.dropPdf(id));
     document.removeEventListener('keydown', this.onKey);
     this.resizeObs?.disconnect();
     this.resizeObs = null;

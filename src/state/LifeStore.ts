@@ -1,5 +1,14 @@
 import { cloudSync } from '../services/CloudSync.ts';
+import { safeStorageSetItem } from '../services/ErrorLog.ts';
+import { SOCIAL_SCENARIOS } from '../data/CareerBank.ts';
+import { DRAWING_CHALLENGES, DRAWING_LESSONS } from '../data/DrawingBank.ts';
+import { ORTHOGRAPHY_BANK, VOCABULARY_DECK } from '../data/KnowledgeBank.ts';
+import { CRITICAL_CASES, FINANCE_QUIZ_CASES, WRITING_CHALLENGES } from '../data/PersonalDevBank.ts';
 import { TYPING_COURSE_LESSONS, type TypingTechnique } from '../data/TypingGuideData.ts';
+import { YOUTUBE_GUIDES_BANK } from '../data/YoutubeGuidesBank.ts';
+
+/** Total real de plantillas en CalligraphyView (24*4 + 16*2 = 128). */
+export const CALLIGRAPHY_TOTAL_TEMPLATES = 128;
 import type {
   AntiHabitEntry,
   BodyZoneId,
@@ -113,9 +122,22 @@ export function normalizeEcoTheme(raw: string | null | undefined): 'light' | 'da
   return null;
 }
 
-function todayStamp(): string {
-  const d = new Date();
+export function localDateStamp(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Diferencia en días calendario locales entre dos fechas `YYYY-MM-DD`. */
+export function localDayDiff(fromIso: string, toIso: string): number {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec((fromIso || '').trim());
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec((toIso || '').trim());
+  if (!m1 || !m2) return 0;
+  const d1 = new Date(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const d2 = new Date(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function todayStamp(): string {
+  return localDateStamp();
 }
 
 function emptyHabits(): Record<HabitKey, boolean> {
@@ -924,6 +946,9 @@ function defaultProfile(): LifeProfile {
     dailyStreak: 0,
     lastActiveDay: '',
     todayHabits: emptyHabits(),
+    dailyHistory: {},
+    maxLevelReached: 1,
+    deletedNotebooks: {},
     favoritePhraseIds: [],
     customPhrases: [],
     vaultStatuses: {},
@@ -1026,31 +1051,116 @@ function normalizeDrawingPrefs(
   };
 }
 
+function normDailyHistory(v: unknown): Record<string, string[]> {
+  if (!v || typeof v !== 'object') return {};
+  const entries = Object.entries(v as Record<string, unknown>)
+    .filter(([k, arr]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr))
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, 90);
+  const out: Record<string, string[]> = {};
+  for (const [day, arr] of entries) {
+    out[day] = Array.from(new Set((arr as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0))).slice(0, 20);
+  }
+  return out;
+}
+
+function normDeletedNotebooks(v: unknown): Record<string, number> {
+  if (!v || typeof v !== 'object') return {};
+  const entries = Object.entries(v as Record<string, unknown>)
+    .filter(([, ts]) => typeof ts === 'number' && Number.isFinite(ts) && ts > 0)
+    .sort((a, b) => (b[1] as number) - (a[1] as number))
+    .slice(0, 200);
+  const out: Record<string, number> = {};
+  for (const [id, ts] of entries) out[id] = Math.round(ts as number);
+  return out;
+}
+
+function computeLegacyLevel(p: LifeProfile): number {
+  const pr = p.progress;
+  const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+  const vals = [
+    clamp(pr.reader.readArticles.length * 10 + p.bookmarks.length * 4 + Object.keys(pr.reader.quizScores).length * 8),
+    clamp(pr.studio.templatesApplied * 12 + Object.values(pr.studio.studyChecklist).filter(Boolean).length * 8 + (p.todayHabits.studio ? 15 : 0)),
+    clamp((pr.calligraphy.completedTemplates.length / 40) * 100),
+    clamp(((pr.drawing.completedLessons.length + pr.drawing.completedChallenges.length) / 56) * 100),
+    clamp(Math.min(60, (p.stats.bestWpmPc / 80) * 40 + (p.stats.bestWpmMobile / 50) * 20) + Math.min(40, pr.typing.completedIds.length * 2.5)),
+    clamp((pr.language.masteredOrthoIds.length / 80) * 65 + (pr.language.vocabMastered.length / 36) * 35),
+    clamp(pr.mindset.completedActionIds.length * 4 + Object.keys(pr.mindset.reflections).length * 6 + pr.mindset.ideaBank.length * 4 + p.favoritePhraseIds.length * 2),
+    clamp(p.stats.oratorySessions * 6 + Object.keys(pr.focuslab.schulteBestByKey).length * 8 + Object.keys(pr.focuslab.feynmanNotes).length * 5 + p.stats.recallReviewed * 1.5),
+    clamp(Object.keys(p.stats.singingSongBest).length * 4 + Object.keys(pr.singing.drillsMastered).length * 4 + pr.singing.vowelsCompleted.length * 4 + Math.min(24, pr.singing.earCorrect * 1.2)),
+    clamp(p.stats.calmSessions * 5 + p.reframeLog.length * 5 + pr.calm.checkins.length * 6),
+    clamp((pr.critical.masteredIds.length / 18) * 70 + pr.critical.decisions.length * 10),
+    clamp((pr.writing.completedIds.length / 9) * 75 + (pr.writing.freeDraft.trim().length > 40 ? 25 : 0)),
+    clamp((pr.finance.quizMasteredIds.length / 10) * 50 + Math.min(25, pr.finance.transactions.length * 5) + Math.min(25, pr.finance.goals.filter((g) => g.saved > 0).length * 12)),
+    clamp(pr.vitality.completedRoutines * 6 + Object.values(pr.vitality.postureChecks).filter(Boolean).length * 4 + pr.vitality.plan21DoneDays.length * 2.5 + pr.vitality.dayLogs.length * 5),
+    clamp(Object.keys(pr.compass.dailyLogs).length * 8 + pr.compass.okrs.length * 12 + pr.compass.wheelHistory.length * 10 + pr.compass.urgeSurfsCompleted * 6),
+    clamp((pr.career.masteredScenarioIds.length / 18) * 55 + pr.career.interviewHistory.length * 7 + pr.career.bragLogs.length * 6),
+    clamp((pr.guides.completedSteps.length / 36) * 80 + Object.keys(pr.guides.topicNotes).length * 5),
+  ];
+  const xp = Math.round(vals.reduce((a, b) => a + b * 12, 0) + p.dailyStreak * 30 + pr.tutorialsDone.length * 15);
+  return Math.max(1, Math.floor(xp / 250) + 1);
+}
+
 export function normalizeProfile(raw: Partial<LifeProfile> | null | undefined): LifeProfile {
   const base = defaultProfile();
   if (!raw || typeof raw !== 'object') return base;
   const mp = raw.modulePrefs ?? ({} as Partial<ModulePreferences>);
   const singingStats = (raw.stats ?? {}) as Partial<LifeProfile['stats']>;
   const singingPrefs = (mp.singing ?? {}) as Partial<ModulePreferences['singing']>;
-  return {
+  const nonNegInt = (v: unknown, fb = 0): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fb;
+  const nonNegNumOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+
+  const cleanTheme: ThemeMode = raw.theme === 'night' ? 'night' : 'day';
+  const cleanDevice: DeviceProfile =
+    raw.deviceMode === 'pc' || raw.deviceMode === 'mobile' ? raw.deviceMode : 'auto';
+  const cleanFont =
+    typeof raw.readerFontSize === 'number' && Number.isFinite(raw.readerFontSize)
+      ? Math.max(15, Math.min(26, Math.round(raw.readerFontSize)))
+      : base.readerFontSize;
+
+  const cleanHabits = emptyHabits();
+  if (raw.todayHabits && typeof raw.todayHabits === 'object') {
+    for (const k of Object.keys(cleanHabits) as HabitKey[]) {
+      cleanHabits[k] = Boolean((raw.todayHabits as Partial<Record<HabitKey, unknown>>)[k]);
+    }
+  }
+
+  const normalized: LifeProfile = {
     ...base,
-    ...raw,
-    todayHabits: { ...base.todayHabits, ...(raw.todayHabits ?? {}) },
+    theme: cleanTheme,
+    deviceMode: cleanDevice,
+    readerFontSize: cleanFont,
+    dailyStreak: nonNegInt(raw.dailyStreak, 0),
+    lastActiveDay: typeof raw.lastActiveDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.lastActiveDay) ? raw.lastActiveDay : '',
+    todayHabits: cleanHabits,
+    dailyHistory: normDailyHistory(raw.dailyHistory),
+    deletedNotebooks: normDeletedNotebooks(raw.deletedNotebooks),
     stats: {
-      ...base.stats,
-      ...singingStats,
-      drawingSheets:
-        typeof singingStats.drawingSheets === 'number' && singingStats.drawingSheets >= 0
-          ? Math.floor(singingStats.drawingSheets)
-          : 0,
+      orthographyCorrect: nonNegInt(singingStats.orthographyCorrect, 0),
+      orthographyTotal: nonNegInt(singingStats.orthographyTotal, 0),
+      calligraphySheets: nonNegInt(singingStats.calligraphySheets, 0),
+      calmSessions: nonNegInt(singingStats.calmSessions, 0),
+      drawingSheets: nonNegInt(singingStats.drawingSheets, 0),
+      singingBestCents: nonNegNumOrNull(singingStats.singingBestCents),
       vocalRangeLow:
-        typeof singingStats.vocalRangeLow === 'number' ? singingStats.vocalRangeLow : null,
+        typeof singingStats.vocalRangeLow === 'number' && Number.isFinite(singingStats.vocalRangeLow)
+          ? singingStats.vocalRangeLow
+          : null,
       vocalRangeHigh:
-        typeof singingStats.vocalRangeHigh === 'number' ? singingStats.vocalRangeHigh : null,
+        typeof singingStats.vocalRangeHigh === 'number' && Number.isFinite(singingStats.vocalRangeHigh)
+          ? singingStats.vocalRangeHigh
+          : null,
       singingSongBest:
         singingStats.singingSongBest && typeof singingStats.singingSongBest === 'object'
-          ? { ...singingStats.singingSongBest }
+          ? normNumRecord(singingStats.singingSongBest)
           : {},
+      bestWpmPc: nonNegInt(singingStats.bestWpmPc, 0),
+      bestWpmMobile: nonNegInt(singingStats.bestWpmMobile, 0),
+      schulteBestMs: nonNegNumOrNull(singingStats.schulteBestMs),
+      oratorySessions: nonNegInt(singingStats.oratorySessions, 0),
+      recallReviewed: nonNegInt(singingStats.recallReviewed, 0),
     },
     favoritePhraseIds: Array.isArray(raw.favoritePhraseIds) ? raw.favoritePhraseIds : [],
     customPhrases: Array.isArray(raw.customPhrases) ? raw.customPhrases : [],
@@ -1091,18 +1201,49 @@ export function normalizeProfile(raw: Partial<LifeProfile> | null | undefined): 
       drawing: normalizeDrawingPrefs(mp.drawing, base.modulePrefs.drawing),
     },
     progress: normalizeLearningProgress(raw.progress),
+    maxLevelReached:
+      typeof raw.maxLevelReached === 'number' && Number.isFinite(raw.maxLevelReached) && raw.maxLevelReached >= 1
+        ? Math.floor(raw.maxLevelReached)
+        : 1,
     updatedAt: Number(raw.updatedAt) || 0,
   };
+
+  if (raw.maxLevelReached === undefined) {
+    normalized.maxLevelReached = Math.max(1, computeLegacyLevel(normalized));
+  }
+  return normalized;
 }
 
 class LifeStore {
   private profile: LifeProfile;
   private listeners = new Set<() => void>();
   private pushTimer = 0;
+  private initialPullDone = false;
+  private pendingPushAfterBoot = false;
 
   constructor() {
     this.profile = this.load();
-    this.rolloverDay();
+    this.initialPullDone = !cloudSync.isConfigured();
+    // Fuente única de tema al arrancar (TRA-22): `umbral-theme` gana sobre copia vieja del perfil.
+    try {
+      const storedEco = normalizeEcoTheme(localStorage.getItem(ECO_THEME_KEY));
+      if (storedEco) this.profile.theme = storedEco === 'dark' ? 'night' : 'day';
+    } catch {
+      // Ignore storage error
+    }
+    this.rolloverDay(false);
+  }
+
+  /** Llamado por EcosystemSync al terminar el pull inicial para habilitar subidas automáticas sin pisar la nube (LIF-01). */
+  public markInitialPullDone(): void {
+    this.initialPullDone = true;
+    if (this.pendingPushAfterBoot && cloudSync.isConfigured()) {
+      this.pendingPushAfterBoot = false;
+      window.clearTimeout(this.pushTimer);
+      this.pushTimer = window.setTimeout(() => {
+        void cloudSync.pushScope('atelier_profile', this.profile, this.profile.updatedAt);
+      }, 450);
+    }
   }
 
   private load(): LifeProfile {
@@ -1115,16 +1256,22 @@ class LifeStore {
     }
   }
 
-  private save(syncCloud = true): void {
-    this.profile.updatedAt = Date.now();
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
-      localStorage.setItem('umbral-theme', this.profile.theme === 'night' ? 'dark' : 'light');
-    } catch {
-      // Ignore storage quota issues
+  private persistLocalOnly(): void {
+    safeStorageSetItem(STORAGE_KEY, JSON.stringify(this.profile), 'LifeStore.persistLocal');
+    safeStorageSetItem(ECO_THEME_KEY, this.profile.theme === 'night' ? 'dark' : 'light', 'LifeStore.theme');
+  }
+
+  private save(syncCloud = true, touchUpdatedAt = true): void {
+    if (touchUpdatedAt) {
+      this.profile.updatedAt = Date.now();
     }
+    this.persistLocalOnly();
     this.listeners.forEach((fn) => fn());
     if (syncCloud && cloudSync.isConfigured()) {
+      if (!this.initialPullDone) {
+        if (touchUpdatedAt) this.pendingPushAfterBoot = true;
+        return;
+      }
       window.clearTimeout(this.pushTimer);
       this.pushTimer = window.setTimeout(() => {
         void cloudSync.pushScope('atelier_profile', this.profile, this.profile.updatedAt);
@@ -1138,8 +1285,26 @@ class LifeStore {
   }
 
   public applyRemote(raw: Partial<LifeProfile>, remoteUpdatedAt: number, force = false): boolean {
-    const clean = normalizeProfile({ ...raw, updatedAt: remoteUpdatedAt || raw.updatedAt });
-    if (!force && clean.updatedAt <= this.profile.updatedAt) return false;
+    const ts = Math.max(Number(remoteUpdatedAt) || 0, Number(raw?.updatedAt) || 0);
+    const clean = normalizeProfile({ ...raw, updatedAt: ts });
+    // Las marcas de borrado, el historial y el nivel máximo solo crecen: se unen aunque la copia remota sea
+    // más vieja, o un cuaderno borrado en otro equipo reviviría (LIF-02).
+    const mergedMaxLevel = Math.max(clean.maxLevelReached ?? 1, this.profile.maxLevelReached ?? 1);
+    const mergedDeleted: Record<string, number> = { ...(this.profile.deletedNotebooks ?? {}) };
+    for (const [id, delTs] of Object.entries(clean.deletedNotebooks ?? {})) {
+      if (!mergedDeleted[id] || delTs > mergedDeleted[id]) mergedDeleted[id] = delTs;
+    }
+    const mergedHistory: Record<string, string[]> = { ...(this.profile.dailyHistory ?? {}) };
+    for (const [day, habits] of Object.entries(clean.dailyHistory ?? {})) {
+      mergedHistory[day] = Array.from(new Set([...(mergedHistory[day] ?? []), ...habits]));
+    }
+    if (!force && clean.updatedAt <= this.profile.updatedAt) {
+      this.profile.maxLevelReached = mergedMaxLevel;
+      this.profile.deletedNotebooks = normDeletedNotebooks(mergedDeleted);
+      this.profile.dailyHistory = normDailyHistory(mergedHistory);
+      this.persistLocalOnly();
+      return false;
+    }
     // Device theme (`umbral-theme`) takes precedence over cloud profile theme
     let deviceTheme: ThemeMode | null = null;
     try {
@@ -1149,16 +1314,14 @@ class LifeStore {
       // Ignore storage error
     }
     this.profile = clean;
+    this.profile.maxLevelReached = mergedMaxLevel;
+    this.profile.deletedNotebooks = normDeletedNotebooks(mergedDeleted);
+    this.profile.dailyHistory = normDailyHistory(mergedHistory);
     if (deviceTheme) {
       this.profile.theme = deviceTheme;
     }
     this.rolloverDay(false);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
-      localStorage.setItem(ECO_THEME_KEY, this.profile.theme === 'night' ? 'dark' : 'light');
-    } catch {
-      // Ignore storage quota issues
-    }
+    this.persistLocalOnly();
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme', this.profile.theme);
     }
@@ -1172,7 +1335,7 @@ class LifeStore {
         const url = new URL(window.location.href);
         const param = normalizeEcoTheme(url.searchParams.get('eco_theme'));
         if (param) {
-          localStorage.setItem(ECO_THEME_KEY, param);
+          safeStorageSetItem(ECO_THEME_KEY, param, 'LifeStore.ecoTheme');
           this.profile.theme = param === 'dark' ? 'night' : 'day';
           url.searchParams.delete('eco_theme');
           const clean = `${url.pathname}${url.search}${url.hash}`;
@@ -1182,10 +1345,10 @@ class LifeStore {
           if (stored) {
             this.profile.theme = stored === 'dark' ? 'night' : 'day';
             if (localStorage.getItem(ECO_THEME_KEY) !== stored) {
-              localStorage.setItem(ECO_THEME_KEY, stored);
+              safeStorageSetItem(ECO_THEME_KEY, stored, 'LifeStore.ecoTheme');
             }
           } else {
-            localStorage.setItem(ECO_THEME_KEY, this.profile.theme === 'night' ? 'dark' : 'light');
+            safeStorageSetItem(ECO_THEME_KEY, this.profile.theme === 'night' ? 'dark' : 'light', 'LifeStore.ecoTheme');
           }
         }
       } catch {
@@ -1219,21 +1382,68 @@ class LifeStore {
 
   public replaceAll(raw: Partial<LifeProfile>): void {
     this.profile = normalizeProfile(raw);
+    this.rolloverDay(false);
     this.save(true);
   }
 
-  private rolloverDay(sync = true): void {
-    const today = todayStamp();
+  private archiveDayHabits(day: string, habits: Record<HabitKey, boolean>): void {
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    const completed = (Object.entries(habits) as [HabitKey, boolean][])
+      .filter(([, done]) => done)
+      .map(([k]) => k);
+    if (completed.length === 0) return;
+    const hist = this.profile.dailyHistory ?? {};
+    hist[day] = Array.from(new Set([...(hist[day] ?? []), ...completed]));
+    this.profile.dailyHistory = normDailyHistory(hist);
+  }
+
+  /**
+   * Revisa cambio de día local sin pisar `updatedAt` ni disparar subidas a la nube (LIF-01 / LIF-06).
+   * Guarda un resumen compacto en `dailyHistory` antes de limpiar `todayHabits` (LIF-12).
+   */
+  public rolloverDay(sync = false, nowDate = new Date()): boolean {
+    const today = localDateStamp(nowDate);
     if (this.profile.lastActiveDay && this.profile.lastActiveDay !== today) {
-      const prev = new Date(this.profile.lastActiveDay);
-      const curr = new Date(today);
-      const diff = Math.round((curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24));
-      if (diff > 1) {
+      const diff = localDayDiff(this.profile.lastActiveDay, today);
+      this.archiveDayHabits(this.profile.lastActiveDay, this.profile.todayHabits);
+      const hadAnyToday = Object.values(this.profile.todayHabits).some(Boolean);
+      const needsStreakReset = diff > 1 && this.profile.dailyStreak !== 0;
+      if (needsStreakReset) {
         this.profile.dailyStreak = 0;
       }
-      this.profile.todayHabits = emptyHabits();
-      this.save(sync);
+      if (hadAnyToday) {
+        this.profile.todayHabits = emptyHabits();
+      }
+      if (hadAnyToday || needsStreakReset) {
+        // NUNCA alterar `updatedAt` en un rollover pasivo para que un equipo viejo no pise la nube.
+        this.save(sync, false);
+        return true;
+      }
     }
+    return false;
+  }
+
+  public checkDayRollover(nowDate = new Date()): boolean {
+    return this.rolloverDay(false, nowDate);
+  }
+
+  public getDeletedNotebooks(): Record<string, number> {
+    return { ...(this.profile.deletedNotebooks ?? {}) };
+  }
+
+  public recordDeletedNotebook(id: string, at = Date.now()): void {
+    if (!id) return;
+    const map = { ...(this.profile.deletedNotebooks ?? {}), [id]: at };
+    this.profile.deletedNotebooks = normDeletedNotebooks(map);
+    this.save(true);
+  }
+
+  public clearDeletedNotebook(id: string): void {
+    if (!this.profile.deletedNotebooks || !(id in this.profile.deletedNotebooks)) return;
+    const copy = { ...this.profile.deletedNotebooks };
+    delete copy[id];
+    this.profile.deletedNotebooks = copy;
+    this.save(true);
   }
 
   public subscribe(fn: () => void): () => void {
@@ -1274,7 +1484,7 @@ class LifeStore {
     if (mode === 'mobile' && cleanWpm > this.profile.stats.bestWpmMobile) {
       this.profile.stats.bestWpmMobile = cleanWpm;
     }
-    this.markHabit('typing');
+    this.markHabit('typing', false);
     this.save();
   }
 
@@ -1283,15 +1493,18 @@ class LifeStore {
     this.save();
   }
 
-  public markHabit(key: HabitKey): void {
-    const today = todayStamp();
+  public markHabit(key: HabitKey, commit = true, nowDate = new Date()): void {
+    // Revisa medianoche antes de marcar para que la racha suba aunque la pestaña haya quedado abierta (LIF-06).
+    this.rolloverDay(false, nowDate);
+    const today = localDateStamp(nowDate);
     const hadAnyToday = Object.values(this.profile.todayHabits).some(Boolean);
     this.profile.todayHabits[key] = true;
     if (!hadAnyToday && this.profile.lastActiveDay !== today) {
       this.profile.dailyStreak += 1;
     }
     this.profile.lastActiveDay = today;
-    this.save();
+    this.archiveDayHabits(today, this.profile.todayHabits);
+    if (commit) this.save();
   }
 
   public toggleFavoritePhrase(id: string): boolean {
@@ -1302,7 +1515,7 @@ class LifeStore {
       return false;
     }
     this.profile.favoritePhraseIds.unshift(id);
-    this.markHabit('mindset');
+    this.markHabit('mindset', false);
     this.save();
     return true;
   }
@@ -1315,7 +1528,7 @@ class LifeStore {
     };
     this.profile.customPhrases.unshift(item);
     this.profile.favoritePhraseIds.unshift(item.id);
-    this.markHabit('mindset');
+    this.markHabit('mindset', false);
     this.save();
     return item;
   }
@@ -1428,7 +1641,7 @@ class LifeStore {
       this.profile.savedWords.unshift(item);
       this.profile.savedWords = this.profile.savedWords.slice(0, 120);
     }
-    this.markHabit('language');
+    this.markHabit('language', false);
     this.save();
   }
 
@@ -1442,41 +1655,46 @@ class LifeStore {
   public recordOrthography(correct: boolean): void {
     this.profile.stats.orthographyTotal += 1;
     if (correct) this.profile.stats.orthographyCorrect += 1;
-    this.markHabit('language');
+    this.markHabit('language', false);
     this.save();
   }
 
   public recordCalligraphySheet(): void {
     this.profile.stats.calligraphySheets += 1;
-    this.markHabit('calligraphy');
+    this.markHabit('calligraphy', false);
     this.save();
   }
 
   public recordDrawingSheet(): void {
     this.profile.stats.drawingSheets += 1;
-    this.markHabit('drawing');
+    this.markHabit('drawing', false);
     this.save();
   }
 
   public recordCalmSession(): void {
     this.profile.stats.calmSessions += 1;
-    this.markHabit('calm');
+    this.markHabit('calm', false);
     this.save();
   }
 
-  public recordSingingAccuracy(centsAbs: number): void {
+  public recordSingingAccuracy(centsAbs: number, forceSave = false): boolean {
+    const clean = Math.max(0, Math.round(centsAbs));
     const prev = this.profile.stats.singingBestCents;
-    if (prev === null || centsAbs < prev) {
-      this.profile.stats.singingBestCents = Math.round(centsAbs);
+    const improved = prev === null || clean < prev;
+    const needsHabit = !this.profile.todayHabits.singing;
+    if (!improved && !needsHabit && !forceSave) return false;
+    if (improved) {
+      this.profile.stats.singingBestCents = clean;
     }
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
+    return true;
   }
 
   public recordVocalRange(lowMidi: number | null, highMidi: number | null): void {
     if (lowMidi !== null) this.profile.stats.vocalRangeLow = Math.round(lowMidi);
     if (highMidi !== null) this.profile.stats.vocalRangeHigh = Math.round(highMidi);
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -1486,7 +1704,7 @@ class LifeStore {
     if (clean > prev) {
       this.profile.stats.singingSongBest[songId] = clean;
     }
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -1507,13 +1725,13 @@ class LifeStore {
     this.profile.bookmarks = this.profile.bookmarks.filter((b) => b.title !== bookmark.title);
     this.profile.bookmarks.unshift({ ...bookmark, updatedAt: Date.now() });
     this.profile.bookmarks = this.profile.bookmarks.slice(0, 30);
-    this.markHabit('read');
+    this.markHabit('read', false);
     this.save();
   }
 
   public recordOratorySession(): void {
     this.profile.stats.oratorySessions += 1;
-    this.markHabit('focuslab');
+    this.markHabit('focuslab', false);
     this.save();
   }
 
@@ -1524,7 +1742,7 @@ class LifeStore {
         this.profile.stats.schulteBestMs = Math.round(ms);
       }
     }
-    this.markHabit('focuslab');
+    this.markHabit('focuslab', false);
     this.save();
   }
 
@@ -1532,7 +1750,7 @@ class LifeStore {
     const next = computeSm2Review(this.profile.flashcardProgress[id], rating);
     this.profile.flashcardProgress[id] = next;
     this.profile.stats.recallReviewed += 1;
-    this.markHabit('focuslab');
+    this.markHabit('focuslab', false);
     this.save();
     return next;
   }
@@ -1624,7 +1842,7 @@ class LifeStore {
               : mode === 'free'
                 ? 'Taller de Dibujo · Lienzo libre'
                 : `Taller de Dibujo · ${p.modulePrefs.drawing.lessonId}`,
-          detail: `${pr.drawing.completedLessons.length}/56 láminas · ${drafts} borrador(es) · ${diffName}`,
+          detail: `${pr.drawing.completedLessons.length}/${DRAWING_LESSONS.length} láminas · ${drafts} ${drafts === 1 ? 'borrador' : 'borradores'} · ${diffName}`,
         };
       }
       case 'typing': {
@@ -1696,11 +1914,13 @@ class LifeStore {
           label: `Postura Pro y Energía · ${pr.vitality.activeTab === 'monitor' ? 'Monitor Live' : pr.vitality.activeTab === 'plan21' ? 'Plan 21 Días' : pr.vitality.activeTab === 'registro' ? 'Recuperación y Nutrición' : 'Mapa Corporal'}`,
           detail: `${pr.vitality.completedRoutines} pausas · ${pr.vitality.plan21DoneDays.length}/21 días correctivos`,
         };
-      case 'compass':
+      case 'compass': {
+        const diaries = Object.keys(pr.compass.dailyLogs).length;
         return {
           label: `Brújula Personal · ${pr.compass.activeTab === 'metas' ? 'OKRs 90 días' : pr.compass.activeTab === 'antihabitos' ? 'Anti-Hábitos' : 'Diario y Rueda'}`,
-          detail: `${Object.keys(pr.compass.dailyLogs).length} diarios · ${pr.compass.okrs.length}/3 metas activas`,
+          detail: `${diaries} ${diaries === 1 ? 'diario' : 'diarios'} · ${pr.compass.okrs.length}/3 metas activas`,
         };
+      }
       case 'career':
         return {
           label: `Social y Carrera · ${pr.career.activeTab === 'entrevistas' ? 'Entrevistas STAR' : pr.career.activeTab === 'logros' ? 'Brag Document' : 'Habilidades Sociales'}`,
@@ -1714,7 +1934,12 @@ class LifeStore {
     }
   }
 
-  public recordModuleVisit(moduleId: PracticeModuleId, customLabel?: string, customDetail?: string): void {
+  public recordModuleVisit(
+    moduleId: PracticeModuleId,
+    customLabel?: string,
+    customDetail?: string,
+    opts?: { silent?: boolean }
+  ): void {
     const now = Date.now();
     const desc = this.describeModuleState(moduleId);
     const entry: ModuleActivityEntry = {
@@ -1727,7 +1952,9 @@ class LifeStore {
     act.lastModule = moduleId;
     act.lastVisitedAt = now;
     act.recent = [entry, ...act.recent.filter((x) => x.moduleId !== moduleId)].slice(0, 6);
-    this.save();
+    // Visitas pasivas o previas al pull inicial no alteran `updatedAt` ni disparan push (LIF-01).
+    const silent = Boolean(opts?.silent || (cloudSync.isConfigured() && !this.initialPullDone));
+    this.save(!silent, !silent);
   }
 
   public isTutorialOpen(id: string): boolean {
@@ -1768,13 +1995,14 @@ class LifeStore {
       this.profile.progress.calligraphy.completedTemplates.push(templateId);
     }
     if (strokes) {
-      this.saveCalligraphyStrokes(templateId, strokes);
-      return;
+      this.setCalligraphyStrokesRaw(templateId, strokes);
     }
-    this.recordCalligraphySheet();
+    this.profile.stats.calligraphySheets += 1;
+    this.markHabit('calligraphy', false);
+    this.save();
   }
 
-  public saveCalligraphyStrokes(templateId: string, strokes: SavedCalligraphyStroke[]): void {
+  private setCalligraphyStrokesRaw(templateId: string, strokes: SavedCalligraphyStroke[]): void {
     const map = this.profile.progress.calligraphy.savedStrokes;
     if (strokes.length === 0) {
       delete map[templateId];
@@ -1786,6 +2014,10 @@ class LifeStore {
         if (oldest && oldest !== templateId) delete map[oldest];
       }
     }
+  }
+
+  public saveCalligraphyStrokes(templateId: string, strokes: SavedCalligraphyStroke[]): void {
+    this.setCalligraphyStrokesRaw(templateId, strokes);
     this.save();
   }
 
@@ -1857,7 +2089,7 @@ class LifeStore {
     };
     this.profile.progress.typing.history.unshift(entry);
     this.profile.progress.typing.history = this.profile.progress.typing.history.slice(0, 30);
-    this.markHabit('typing');
+    this.markHabit('typing', false);
     this.save();
   }
 
@@ -1889,7 +2121,7 @@ class LifeStore {
     if (clean > this.profile.progress.language.bestExamScore) {
       this.profile.progress.language.bestExamScore = clean;
     }
-    this.markHabit('language');
+    this.markHabit('language', false);
     this.save();
   }
 
@@ -1899,7 +2131,7 @@ class LifeStore {
     if (!this.profile.progress.language.vocabMastered.includes(norm)) {
       this.profile.progress.language.vocabMastered.push(norm);
     }
-    this.markHabit('language');
+    this.markHabit('language', false);
     this.save();
   }
 
@@ -1922,7 +2154,17 @@ class LifeStore {
       const prev = r.quizScores[clean] ?? 0;
       r.quizScores[clean] = Math.max(prev, Math.round(quizScore));
     }
-    this.markHabit('read');
+    this.markHabit('read', false);
+    this.save();
+  }
+
+  /** Resultado de las preguntas generadas: cuenta como práctica, sin marcar el texto como leído (LIF-31). */
+  public recordReaderQuiz(title: string, score: number): void {
+    const clean = title.trim();
+    if (!clean) return;
+    const r = this.profile.progress.reader;
+    r.quizScores[clean] = Math.max(r.quizScores[clean] ?? 0, Math.round(score));
+    this.markHabit('read', false);
     this.save();
   }
 
@@ -1941,7 +2183,7 @@ class LifeStore {
     const clean = note.trim();
     if (!clean) delete this.profile.progress.reader.readingNotes[key];
     else this.profile.progress.reader.readingNotes[key] = clean;
-    this.markHabit('read');
+    this.markHabit('read', false);
     this.save();
   }
 
@@ -1955,7 +2197,7 @@ class LifeStore {
     }
     arr.push(phraseId);
     this.profile.progress.mindset.dailyCheckins += 1;
-    this.markHabit('mindset');
+    this.markHabit('mindset', false);
     this.save();
     return true;
   }
@@ -1966,7 +2208,7 @@ class LifeStore {
       delete this.profile.progress.mindset.reflections[phraseId];
     } else {
       this.profile.progress.mindset.reflections[phraseId] = clean;
-      this.markHabit('mindset');
+      this.markHabit('mindset', false);
     }
     this.save();
   }
@@ -2012,7 +2254,7 @@ class LifeStore {
     if (mode === 'normal' && size === 5) {
       this.recordSchulteTime(cleanMs, 5);
     } else {
-      this.markHabit('focuslab');
+      this.markHabit('focuslab', false);
       this.save();
     }
   }
@@ -2035,7 +2277,7 @@ class LifeStore {
     if (!this.profile.progress.singing.vowelsCompleted.includes(vowel)) {
       this.profile.progress.singing.vowelsCompleted.push(vowel);
     }
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -2043,7 +2285,7 @@ class LifeStore {
     if (!this.profile.progress.singing.jumpsVerified.includes(jumpId)) {
       this.profile.progress.singing.jumpsVerified.push(jumpId);
     }
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -2051,7 +2293,7 @@ class LifeStore {
     const clean = Math.max(0, Math.min(100, Math.round(scorePct)));
     const prev = this.profile.progress.singing.drillsMastered[drillId] ?? 0;
     if (clean > prev) this.profile.progress.singing.drillsMastered[drillId] = clean;
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -2064,13 +2306,13 @@ class LifeStore {
     } else {
       s.earStreak = 0;
     }
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
   public recordSingingWarmup(): void {
     this.profile.progress.singing.warmupCount += 1;
-    this.markHabit('singing');
+    this.markHabit('singing', false);
     this.save();
   }
 
@@ -2095,7 +2337,7 @@ class LifeStore {
     } else {
       if (!c.missedIds.includes(caseId)) c.missedIds.push(caseId);
     }
-    this.markHabit('critical');
+    this.markHabit('critical', false);
     this.save();
   }
 
@@ -2107,7 +2349,7 @@ class LifeStore {
     };
     this.profile.progress.critical.decisions.unshift(entry);
     this.profile.progress.critical.decisions = this.profile.progress.critical.decisions.slice(0, 30);
-    this.markHabit('critical');
+    this.markHabit('critical', false);
     this.save();
     return entry;
   }
@@ -2127,7 +2369,7 @@ class LifeStore {
     if (clean >= 75 && !w.completedIds.includes(challengeId)) {
       w.completedIds.push(challengeId);
     }
-    this.markHabit('writing');
+    this.markHabit('writing', false);
     this.save();
   }
 
@@ -2140,7 +2382,7 @@ class LifeStore {
     };
     this.profile.progress.finance.transactions.unshift(tx);
     this.profile.progress.finance.transactions = this.profile.progress.finance.transactions.slice(0, 120);
-    this.markHabit('finance');
+    this.markHabit('finance', false);
     this.save();
     return tx;
   }
@@ -2154,13 +2396,14 @@ class LifeStore {
 
   public upsertFinanceGoal(goal: Omit<FinanceGoal, 'id'> & { id?: string }): void {
     const list = this.profile.progress.finance.goals;
-    const cleanTarget = Math.max(1, Math.round(goal.target));
-    const cleanSaved = Math.max(0, Math.round(goal.saved));
+    // Conserva 2 decimales en metas (LIF-39).
+    const cleanTarget = Math.max(0.01, Math.round(goal.target * 100) / 100);
+    const cleanSaved = Math.max(0, Math.round(goal.saved * 100) / 100);
     if (goal.id) {
       const idx = list.findIndex((g) => g.id === goal.id);
       if (idx >= 0) {
         list[idx] = { id: goal.id, title: goal.title.trim() || list[idx].title, target: cleanTarget, saved: cleanSaved };
-        this.markHabit('finance');
+        this.markHabit('finance', false);
         this.save();
         return;
       }
@@ -2172,7 +2415,7 @@ class LifeStore {
       saved: cleanSaved,
     });
     this.profile.progress.finance.goals = list.slice(0, 20);
-    this.markHabit('finance');
+    this.markHabit('finance', false);
     this.save();
   }
 
@@ -2185,7 +2428,7 @@ class LifeStore {
     if (correct && !this.profile.progress.finance.quizMasteredIds.includes(quizId)) {
       this.profile.progress.finance.quizMasteredIds.push(quizId);
     }
-    this.markHabit('finance');
+    this.markHabit('finance', false);
     this.save();
   }
 
@@ -2202,7 +2445,7 @@ class LifeStore {
       v.dayLogs.unshift({ day: today, waterCups: 0, sleepHours: 7, energyLevel: 7, breaksDone: 1 });
       v.dayLogs = v.dayLogs.slice(0, 60);
     }
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
   }
 
@@ -2222,7 +2465,7 @@ class LifeStore {
     if (patch.workoutType !== undefined) entry.workoutType = patch.workoutType;
     if (patch.workoutIntensity !== undefined) entry.workoutIntensity = patch.workoutIntensity;
     if (typeof patch.sorenessNote === 'string') entry.sorenessNote = patch.sorenessNote.trim().slice(0, 220);
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
     return entry;
   }
@@ -2238,14 +2481,14 @@ class LifeStore {
     }
     arr.push(dayNum);
     arr.sort((a, b) => a - b);
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
     return true;
   }
 
   public setVitalityAssessmentAnswer(testId: string, score: number): void {
     this.profile.progress.vitality.assessmentAnswers[testId] = Math.max(0, Math.min(10, Math.round(score)));
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
   }
 
@@ -2254,7 +2497,7 @@ class LifeStore {
     this.profile.progress.vitality.uprightMinutes = Math.round(
       (this.profile.progress.vitality.uprightMinutes + minutes) * 10
     ) / 10;
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
   }
 
@@ -2267,7 +2510,7 @@ class LifeStore {
     // Prune older than 30 days
     const keys = Object.keys(map).sort().reverse();
     for (const k of keys.slice(30)) delete map[k];
-    this.markHabit('vitality');
+    this.markHabit('vitality', false);
     this.save();
     return next;
   }
@@ -2291,7 +2534,7 @@ class LifeStore {
     if (combined) {
       this.profile.progress.reader.readingNotes[key] = combined;
     }
-    this.markHabit('read');
+    this.markHabit('read', false);
     this.save();
   }
 
@@ -2300,7 +2543,7 @@ class LifeStore {
     if (!clean) delete this.profile.progress.focuslab.feynmanNotes[cardId];
     else {
       this.profile.progress.focuslab.feynmanNotes[cardId] = clean.slice(0, 1200);
-      this.markHabit('focuslab');
+      this.markHabit('focuslab', false);
     }
     this.save();
   }
@@ -2315,7 +2558,7 @@ class LifeStore {
     };
     this.profile.progress.mindset.ideaBank.unshift(item);
     this.profile.progress.mindset.ideaBank = this.profile.progress.mindset.ideaBank.slice(0, 120);
-    this.markHabit('mindset');
+    this.markHabit('mindset', false);
     this.save();
     return item;
   }
@@ -2342,14 +2585,14 @@ class LifeStore {
     // Keep up to 90 recent days
     const keys = Object.keys(map).sort().reverse();
     for (const k of keys.slice(90)) delete map[k];
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
     return next;
   }
 
   public setCompassWheelScore(areaId: string, score: number): void {
     this.profile.progress.compass.wheelScores[areaId] = Math.max(1, Math.min(10, Math.round(score)));
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
   }
 
@@ -2364,7 +2607,7 @@ class LifeStore {
     const hist = this.profile.progress.compass.wheelHistory.filter((h) => h.month !== month);
     hist.unshift(snap);
     this.profile.progress.compass.wheelHistory = hist.slice(0, 24);
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
     return snap;
   }
@@ -2385,7 +2628,7 @@ class LifeStore {
       createdAt: Date.now(),
     };
     list.push(goal);
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
     return goal;
   }
@@ -2396,7 +2639,7 @@ class LifeStore {
     const ms = goal.milestones.find((m) => m.id === milestoneId);
     if (!ms) return;
     ms.done = !ms.done;
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
   }
 
@@ -2408,7 +2651,7 @@ class LifeStore {
       title: title.trim().slice(0, 140),
       done: false,
     });
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
   }
 
@@ -2428,7 +2671,7 @@ class LifeStore {
     };
     this.profile.progress.compass.antiHabits.unshift(item);
     this.profile.progress.compass.antiHabits = this.profile.progress.compass.antiHabits.slice(0, 12);
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
     return item;
   }
@@ -2438,16 +2681,17 @@ class LifeStore {
     this.save();
   }
 
-  public markAntiHabitCleanDay(id: string): void {
+  public markAntiHabitCleanDay(id: string, nowDate = new Date()): void {
     const item = this.profile.progress.compass.antiHabits.find((a) => a.id === id);
     if (!item) return;
-    const today = todayStamp();
-    if (item.lastCleanDay !== today) {
-      item.cleanDays += 1;
-      item.lastCleanDay = today;
-      this.markHabit('compass');
-      this.save();
-    }
+    const today = localDateStamp(nowDate);
+    if (item.lastCleanDay === today) return;
+    // Validar días consecutivos (LIF-40): si se saltó uno o más días, la racha vuelve a 1.
+    const diff = item.lastCleanDay ? localDayDiff(item.lastCleanDay, today) : 0;
+    item.cleanDays = diff === 1 ? item.cleanDays + 1 : 1;
+    item.lastCleanDay = today;
+    this.markHabit('compass', false, nowDate);
+    this.save();
   }
 
   public logAntiHabitTrigger(id: string, trigger: string, replacement: string, resisted: boolean): void {
@@ -2464,13 +2708,13 @@ class LifeStore {
       item.cleanDays = 0;
       item.lastCleanDay = '';
     }
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
   }
 
   public recordUrgeSurfComplete(): void {
     this.profile.progress.compass.urgeSurfsCompleted += 1;
-    this.markHabit('compass');
+    this.markHabit('compass', false);
     this.save();
   }
 
@@ -2481,7 +2725,7 @@ class LifeStore {
     if (correct && !c.masteredScenarioIds.includes(scenarioId)) {
       c.masteredScenarioIds.push(scenarioId);
     }
-    this.markHabit('career');
+    this.markHabit('career', false);
     this.save();
   }
 
@@ -2489,7 +2733,7 @@ class LifeStore {
     const item: InterviewSessionEntry = { ...entry, at: Date.now() };
     this.profile.progress.career.interviewHistory.unshift(item);
     this.profile.progress.career.interviewHistory = this.profile.progress.career.interviewHistory.slice(0, 60);
-    this.markHabit('career');
+    this.markHabit('career', false);
     this.save();
     return item;
   }
@@ -2506,7 +2750,7 @@ class LifeStore {
     };
     this.profile.progress.career.bragLogs.unshift(item);
     this.profile.progress.career.bragLogs = this.profile.progress.career.bragLogs.slice(0, 120);
-    this.markHabit('career');
+    this.markHabit('career', false);
     this.save();
     return item;
   }
@@ -2527,7 +2771,7 @@ class LifeStore {
       return false;
     }
     arr.push(stepKey);
-    this.markHabit('guides');
+    this.markHabit('guides', false);
     this.save();
     return true;
   }
@@ -2537,7 +2781,7 @@ class LifeStore {
     if (!clean) delete this.profile.progress.guides.topicNotes[topicId];
     else {
       this.profile.progress.guides.topicNotes[topicId] = clean.slice(0, 1200);
-      this.markHabit('guides');
+      this.markHabit('guides', false);
     }
     this.save();
   }
@@ -2552,6 +2796,17 @@ class LifeStore {
     const p = this.profile;
     const pr = p.progress;
     const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+    const drawingDenom = Math.max(1, DRAWING_LESSONS.length + DRAWING_CHALLENGES.length);
+    const orthoDenom = Math.max(1, ORTHOGRAPHY_BANK.length);
+    const vocabDenom = Math.max(1, VOCABULARY_DECK.length);
+    const criticalDenom = Math.max(1, CRITICAL_CASES.length);
+    const writingDenom = Math.max(1, WRITING_CHALLENGES.length);
+    const financeDenom = Math.max(1, FINANCE_QUIZ_CASES.length);
+    const careerDenom = Math.max(1, SOCIAL_SCENARIOS.length);
+    const guideStepsDenom = Math.max(
+      1,
+      YOUTUBE_GUIDES_BANK.reduce((acc, g) => acc + g.stages.length, 0)
+    );
 
     const byModule: Record<PracticeModuleId, number> = {
       reader: clamp(
@@ -2562,15 +2817,15 @@ class LifeStore {
           Object.values(pr.studio.studyChecklist).filter(Boolean).length * 8 +
           (p.todayHabits.studio ? 15 : 0)
       ),
-      calligraphy: clamp((pr.calligraphy.completedTemplates.length / 40) * 100),
-      drawing: clamp(((pr.drawing.completedLessons.length + pr.drawing.completedChallenges.length) / 56) * 100),
+      calligraphy: clamp((pr.calligraphy.completedTemplates.length / CALLIGRAPHY_TOTAL_TEMPLATES) * 100),
+      drawing: clamp(((pr.drawing.completedLessons.length + pr.drawing.completedChallenges.length) / drawingDenom) * 100),
       typing: clamp(
         Math.min(60, (p.stats.bestWpmPc / 80) * 40 + (p.stats.bestWpmMobile / 50) * 20) +
           Math.min(40, pr.typing.completedIds.length * 2.5)
       ),
       language: clamp(
-        (pr.language.masteredOrthoIds.length / 80) * 65 +
-          (pr.language.vocabMastered.length / 36) * 35
+        (pr.language.masteredOrthoIds.length / orthoDenom) * 65 +
+          (pr.language.vocabMastered.length / vocabDenom) * 35
       ),
       mindset: clamp(
         (pr.mindset.completedActionIds.length * 4 +
@@ -2594,13 +2849,13 @@ class LifeStore {
         p.stats.calmSessions * 5 + p.reframeLog.length * 5 + pr.calm.checkins.length * 6
       ),
       critical: clamp(
-        (pr.critical.masteredIds.length / 18) * 70 + pr.critical.decisions.length * 10
+        (pr.critical.masteredIds.length / criticalDenom) * 70 + pr.critical.decisions.length * 10
       ),
       writing: clamp(
-        (pr.writing.completedIds.length / 9) * 75 + (pr.writing.freeDraft.trim().length > 40 ? 25 : 0)
+        (pr.writing.completedIds.length / writingDenom) * 75 + (pr.writing.freeDraft.trim().length > 40 ? 25 : 0)
       ),
       finance: clamp(
-        (pr.finance.quizMasteredIds.length / 10) * 50 +
+        (pr.finance.quizMasteredIds.length / financeDenom) * 50 +
           Math.min(25, pr.finance.transactions.length * 5) +
           Math.min(25, pr.finance.goals.filter((g) => g.saved > 0).length * 12)
       ),
@@ -2617,12 +2872,12 @@ class LifeStore {
           pr.compass.urgeSurfsCompleted * 6
       ),
       career: clamp(
-        (pr.career.masteredScenarioIds.length / 18) * 55 +
+        (pr.career.masteredScenarioIds.length / careerDenom) * 55 +
           pr.career.interviewHistory.length * 7 +
           pr.career.bragLogs.length * 6
       ),
       guides: clamp(
-        (pr.guides.completedSteps.length / 36) * 80 +
+        (pr.guides.completedSteps.length / guideStepsDenom) * 80 +
           Object.keys(pr.guides.topicNotes).length * 5
       ),
     };
@@ -2632,7 +2887,12 @@ class LifeStore {
         p.dailyStreak * 30 +
         pr.tutorialsDone.length * 15
     );
-    const level = Math.max(1, Math.floor(totalXp / 250) + 1);
+    const rawLevel = Math.max(1, Math.floor(totalXp / 250) + 1);
+    // Conserva el nivel máximo alcanzado al ajustar denominadores (LIF-10 / LIF-36).
+    const level = Math.max(rawLevel, p.maxLevelReached ?? 1);
+    if (level > (p.maxLevelReached ?? 1)) {
+      p.maxLevelReached = level;
+    }
     const curBase = (level - 1) * 250;
     const nextLevelXp = level * 250;
     const levelPct = clamp(((totalXp - curBase) / 250) * 100);
